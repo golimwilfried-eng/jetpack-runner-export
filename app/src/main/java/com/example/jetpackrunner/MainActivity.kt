@@ -3,56 +3,55 @@ package com.example.jetpackrunner
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.animateFloatAsState
-import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.InfiniteTransition
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawRect
-import androidx.compose.ui.draw.drawText
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.drawCircle
-import androidx.compose.ui.graphics.drawscope.drawPath
-import androidx.compose.ui.graphics.drawscope.drawRect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.jetpackrunner.ui.theme.JetpackRunnerTheme
-import kotlinx.coroutines.delay
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,7 +60,7 @@ class MainActivity : ComponentActivity() {
             JetpackRunnerTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                    color = Color(0xFF0D1B2A)
                 ) {
                     GameScreen()
                 }
@@ -70,591 +69,538 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class GameState {
-    MENU, PLAYING, GAME_OVER
-}
+private enum class GameState { MENU, PLAYING, GAME_OVER }
 
-data class Player(
-    val x: Float = 60f,
-    var y: Float = 0f,
-    var velocity: Float = 0f,
-    val radius: Float = 24f
+private class Obstacle(
+    var x: Float,
+    val gapY: Float,
+    val gapHeight: Float,
+    val width: Float
 )
 
-data class Obstacle(
+private class Coin(
     var x: Float,
-    var y: Float,
-    val width: Float = 60f,
-    val height: Float,
-    val gap: Float = 200f,
-    val isTop: Boolean
-)
-
-data class Coin(
-    var x: Float,
-    var y: Float,
-    val radius: Float = 16f,
-    var collected: Boolean = false
+    var y: Float
 )
 
 @Composable
 fun GameScreen() {
     var gameState by remember { mutableStateOf(GameState.MENU) }
-    var score by remember { mutableStateOf(0) }
-    var highScore by remember { mutableStateOf(0) }
-    var distance by remember { mutableStateOf(0f) }
-    var gameSpeed by remember { mutableStateOf(4f) }
-    var player by remember { mutableStateOf(Player(y = 0f)) }
-    var obstacles by remember { mutableStateOf<List<Obstacle>>(emptyList()) }
-    var coins by remember { mutableStateOf<List<Coin>>(emptyList()) }
-    var isPressed by remember { mutableStateOf(false) }
-    var backgroundOffset by remember { mutableStateOf(0f) }
-    var screenSize by remember { mutableStateOf(Size(0f, 0f)) }
-    var gravity by remember { mutableStateOf(0.45f) }
-    var jetpackForce by remember { mutableStateOf(-0.75f) }
+    var score by remember { mutableIntStateOf(0) }
+    var best by remember { mutableIntStateOf(0) }
+    var playerY by remember { mutableFloatStateOf(0f) }
+    var velocity by remember { mutableFloatStateOf(0f) }
+    var pressed by remember { mutableStateOf(false) }
+    var distance by remember { mutableFloatStateOf(0f) }
+    var coinScore by remember { mutableIntStateOf(0) }
+    var screenW by remember { mutableFloatStateOf(0f) }
+    var screenH by remember { mutableFloatStateOf(0f) }
+    var tick by remember { mutableIntStateOf(0) }
+    val obstacles = remember { mutableStateListOf<Obstacle>() }
+    val coins = remember { mutableStateListOf<Coin>() }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "")
-    val animBackground by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1000f,
-        animationSpec = infiniteRepeatable(
-            animationSpec = tween(durationMillis = 20000, delayMillis = 0, easing = { it }),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
-        ),
-        label = "backgroundScroll"
-    )
+    val playerX = screenW * 0.22f
+    val playerR = screenW / 360f * 15f
 
-    // Game loop
-    LaunchedEffect(gameState) {
-        if (gameState == GameState.PLAYING) {
-            while (gameState == GameState.PLAYING) {
-                delay(16) // ~60fps
-                
-                // Apply gravity or jetpack
-                if (isPressed) {
-                    player.velocity = (player.velocity + jetpackForce).coerceAtLeast(-12f)
-                } else {
-                    player.velocity += gravity
-                }
-                player.y += player.velocity
-                
-                // Update distance and score
-                distance += gameSpeed * 0.5f
-                score = (distance * 0.1f).toInt()
-                
-                // Increase game speed over time
-                gameSpeed = (4f + distance * 0.0008f).coerceAtMost(18f)
-                gravity = 0.45f + distance * 0.00002f
-                jetpackForce = -0.75f - distance * 0.00005f
-                
-                // Scroll background
-                backgroundOffset = (backgroundOffset + gameSpeed) % screenSize.width
-                
-                // Move obstacles
-                val newObstacles = obstacles.map { obs ->
-                    obs.copy(x = obs.x - gameSpeed)
-                }.filter { it.x + it.width > -50 }.toMutableList()
-                
-                // Move coins
-                val newCoins = coins.map { coin ->
-                    coin.copy(x = coin.x - gameSpeed)
-                }.filter { !it.collected && it.x + it.radius > -50 }.toMutableList()
-                
-                // Spawn new obstacles
-                if (obstacles.isEmpty() || obstacles.last().x < screenSize.width - 300) {
-                    val gapY = (screenSize.height * 0.3f + (Math.random() * (screenSize.height * 0.4f))).toFloat()
-                    val gapHeight = 200f + (Math.random() * 80f).toFloat()
-                    newObstacles.add(Obstacle(
-                        x = screenSize.width + 50,
-                        y = 0f,
-                        height = gapY,
-                        isTop = true
-                    ))
-                    newObstacles.add(Obstacle(
-                        x = screenSize.width + 50,
-                        y = gapY + gapHeight,
-                        height = screenSize.height - gapY - gapHeight,
-                        isTop = false
-                    ))
-                }
-                
-                // Spawn coins
-                if (coins.isEmpty() || coins.last().x < screenSize.width - 400) {
-                    if (Math.random() < 0.7) {
-                        val coinY = (screenSize.height * 0.2f + (Math.random() * (screenSize.height * 0.6f))).toFloat()
-                        newCoins.add(Coin(
-                            x = screenSize.width + 50,
-                            y = coinY
-                        ))
-                    }
-                }
-                
-                obstacles = newObstacles
-                coins = newCoins
-                
-                // Check collisions
-                val playerRect = Rect(
-                    left = player.x - player.radius,
-                    top = player.y - player.radius,
-                    right = player.x + player.radius,
-                    bottom = player.y + player.radius
-                )
-                
-                // Screen bounds collision
-                if (player.y - player.radius < 0 || player.y + player.radius > screenSize.height) {
-                    gameState = GameState.GAME_OVER
-                    highScore = maxOf(highScore, score)
-                }
-                
-                // Obstacle collision
-                for (obs in obstacles) {
-                    val obsRect = Rect(
-                        left = obs.x,
-                        top = obs.y,
-                        right = obs.x + obs.width,
-                        bottom = obs.y + obs.height
-                    )
-                    if (playerRect.intersects(obsRect)) {
-                        gameState = GameState.GAME_OVER
-                        highScore = maxOf(highScore, score)
-                        break
-                    }
-                }
-                
-                // Coin collection
-                for (coin in coins) {
-                    if (!coin.collected) {
-                        val dx = player.x - coin.x
-                        val dy = player.y - coin.y
-                        val dist = Math.sqrt(dx * dx + dy * dy).toFloat()
-                        if (dist < player.radius + coin.radius) {
-                            coin.collected = true
-                            score += 100
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Handle touch input
-    val touchModifier = Modifier
-        .fillMaxSize()
-        .pointerInput(Unit) {
-            detectTapGestures(
-                onTap = { },
-                onLongPress = { },
-                onDoubleTap = { },
-                onPress = { isPressed = true },
-                onRelease = { isPressed = false }
-            )
-        }
-
-    Box(modifier = Modifier.fillMaxSize().onGloballyPositioned { layout ->
-        screenSize = Size(layout.size.width.toFloat(), layout.size.height.toFloat())
-        if (player.y == 0f) {
-            player = player.copy(y = layout.size.height / 2f)
-        }
-    }) {
-        Canvas(modifier = touchModifier) {
-            val width = size.width
-            val height = size.height
-            
-            // Draw background layers (parallax)
-            drawBackground(width, height, animBackground)
-            
-            // Draw obstacles
-            for (obs in obstacles) {
-                drawObstacle(obs, width, height)
-            }
-            
-            // Draw coins
-            for (coin in coins) {
-                if (!coin.collected) {
-                    drawCoin(coin, width, height)
-                }
-            }
-            
-            // Draw player with jetpack effect
-            drawPlayer(player, width, height, isPressed, infiniteTransition)
-        }
-        
-        // UI Overlay
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top score bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .background(Color(0x80000000), RoundedCornerShape(12.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Score: $score",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Best: $highScore",
-                        fontSize = 14.sp,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                }
-            }
-            
-            // Game state overlays
-            when (gameState) {
-                GameState.MENU -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(24.dp)
-                                    .background(Color(0xCC000000), RoundedCornerShape(16.dp))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(32.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "JETPACK RUNNER",
-                                        fontSize = 36.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFBB86FC)
-                                    )
-                                    Text(
-                                        text = "Hold screen to fly\nRelease to fall\nAvoid obstacles\nCollect coins",
-                                        fontSize = 18.sp,
-                                        color = Color.White,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    androidx.compose.material3.Button(
-                                        onClick = { 
-                                            resetGame()
-                                            gameState = GameState.PLAYING 
-                                        },
-                                        modifier = Modifier.padding(top = 24.dp).fillMaxWidth()
-                                    ) {
-                                        Text(text = "START", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                GameState.GAME_OVER -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(24.dp)
-                                    .background(Color(0xCC000000), RoundedCornerShape(16.dp))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(32.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "GAME OVER",
-                                        fontSize = 36.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFCF6679)
-                                    )
-                                    Text(
-                                        text = "Score: $score\nBest: $highScore",
-                                        fontSize = 22.sp,
-                                        color = Color.White,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    androidx.compose.material3.Button(
-                                        onClick = { 
-                                            resetGame()
-                                            gameState = GameState.PLAYING 
-                                        },
-                                        modifier = Modifier.padding(top = 24.dp).fillMaxWidth()
-                                    ) {
-                                        Text(text = "RETRY", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                GameState.PLAYING -> {}
-            }
-        }
-    }
-    
     fun resetGame() {
-        player = Player(y = screenSize.height / 2f)
-        obstacles = emptyList()
-        coins = emptyList()
-        score = 0
+        playerY = screenH / 2f
+        velocity = 0f
+        pressed = false
         distance = 0f
-        gameSpeed = 4f
-        gravity = 0.45f
-        jetpackForce = -0.75f
-        backgroundOffset = 0f
-        isPressed = false
+        coinScore = 0
+        score = 0
+        obstacles.clear()
+        coins.clear()
+        gameState = GameState.PLAYING
+    }
+
+    fun endGame() {
+        if (gameState != GameState.PLAYING) return
+        gameState = GameState.GAME_OVER
+        best = max(best, score)
+        pressed = false
+    }
+
+    // ---------------- Game loop ----------------
+    LaunchedEffect(gameState) {
+        if (gameState != GameState.PLAYING) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (gameState == GameState.PLAYING) {
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            last = now
+            tick += 1
+            val u = if (screenW > 0f) screenW / 360f else 2f
+            val w = screenW
+            val h = screenH
+
+            // Difficulty
+            val run = distance / u
+            val speed = u * (150f + min(150f, run * 0.02f))
+            val gravity = u * 1500f
+            val thrust = -u * 2900f
+            val maxFall = u * 900f
+            val maxRise = -u * 780f
+
+            // Player physics
+            velocity = if (pressed) max(maxRise, velocity + thrust * dt)
+            else min(maxFall, velocity + gravity * dt)
+            playerY += velocity * dt
+            if (playerY - playerR < 0f || playerY + playerR > h) {
+                endGame()
+                break
+            }
+
+            // World advance
+            distance += speed * dt
+            val baseScore = (run * 0.1f).toInt()
+            score = baseScore + coinScore
+
+            // Move obstacles
+            var i = obstacles.size - 1
+            while (i >= 0) {
+                val o = obstacles[i]
+                o.x -= speed * dt
+                if (o.x + o.width < -u * 30f) obstacles.removeAt(i)
+                i -= 1
+            }
+
+            // Move coins
+            i = coins.size - 1
+            while (i >= 0) {
+                val c = coins[i]
+                c.x -= speed * dt
+                if (c.x < -u * 20f) coins.removeAt(i)
+                i -= 1
+            }
+
+            // Spawn obstacles (pipes with a gap)
+            val spawnGap = u * (215f - min(60f, run * 0.008f))
+            if (obstacles.isEmpty() || obstacles.last().x < w - spawnGap) {
+                val gapHeight = u * (150f - min(42f, run * 0.01f))
+                val minGapY = h * 0.18f
+                val maxGapY = h * 0.80f - gapHeight
+                val gapY = if (maxGapY > minGapY) minGapY + Random.nextFloat() * (maxGapY - minGapY) else minGapY
+                obstacles.add(
+                    Obstacle(
+                        x = w + u * 30f,
+                        gapY = gapY,
+                        gapHeight = gapHeight,
+                        width = u * 26f
+                    )
+                )
+            }
+
+            // Spawn coins
+            if (coins.isEmpty() || coins.last().x < w - u * 190f) {
+                if (Random.nextFloat() < 0.8f) {
+                    coins.add(Coin(x = w + u * 30f, y = h * (0.2f + Random.nextFloat() * 0.55f)))
+                }
+            }
+
+            // Player bounding box
+            val pLeft = playerX - playerR
+            val pRight = playerX + playerR
+            val pTop = playerY - playerR
+            val pBottom = playerY + playerR
+
+            // Collision with obstacles
+            var dead = false
+            for (o in obstacles) {
+                val hitX = pRight > o.x && pLeft < o.x + o.width
+                val inGap = pTop > o.gapY + u * 6f && pBottom < o.gapY + o.gapHeight - u * 6f
+                if (hitX && !inGap) {
+                    dead = true
+                    break
+                }
+            }
+            if (dead) {
+                endGame()
+                break
+            }
+
+            // Coin collection
+            val pickup = playerR + u * 14f
+            i = coins.size - 1
+            while (i >= 0) {
+                val c = coins[i]
+                val dx = c.x - playerX
+                val dy = c.y - playerY
+                if (dx * dx + dy * dy < pickup * pickup) {
+                    coins.removeAt(i)
+                    coinScore += 100
+                    score += 100
+                }
+                i -= 1
+            }
+        }
+    }
+
+    // ---------------- Input ----------------
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { sz ->
+                screenW = sz.width.toFloat()
+                screenH = sz.height.toFloat()
+                if (playerY == 0f) playerY = sz.height / 2f
+            }
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(gameState) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        pressed = true
+                        waitForUpOrCancellation()
+                        pressed = false
+                    }
+                }
+        ) {
+            // Read state so the canvas redraws every frame.
+            val t = tick
+            val u = size.width / 360f
+            val w = size.width
+            val h = size.height
+            val p = pressed
+            drawWorld(w, h, distance, u, t)
+            for (o in obstacles) drawObstacle(o, w, h, u)
+            for (c in coins) drawCoin(c, w, u, t)
+            drawPlayer(playerX, playerY, playerR, p, t, u)
+        }
+
+        // ---------------- HUD & overlays ----------------
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .padding(start = 14.dp, top = 18.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "SCORE  $score",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "BEST  $best",
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            when (gameState) {
+                GameState.MENU -> CenterOverlay {
+                    Text(
+                        text = "JETPACK\nRUNNER",
+                        color = Color(0xFFBB86FC),
+                        fontSize = 42.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 44.sp
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Maintiens l'écran pour voler\nRelâche pour tomber\nÉvite les tuyaux, ramasse les pièces",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 22.sp
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Button(
+                        onClick = { resetGame() },
+                        modifier = Modifier
+                            .height(52.dp)
+                            .width(220.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+                    ) {
+                        Text(text = "JOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+
+                GameState.GAME_OVER -> CenterOverlay {
+                    Text(
+                        text = "GAME OVER",
+                        color = Color(0xFFFF6B6B),
+                        fontSize = 40.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Score : $score",
+                        color = Color.White,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Meilleur : $best",
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Button(
+                        onClick = { resetGame() },
+                        modifier = Modifier
+                            .height(52.dp)
+                            .width(220.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+                    ) {
+                        Text(text = "REJOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+
+                GameState.PLAYING -> { /* nothing */ }
+            }
+        }
     }
 }
 
-fun Canvas.drawBackground(width: Float, height: Float, animOffset: Float) {
-    // Sky gradient
-    val skyPath = Path()
-    skyPath.moveTo(0f, 0f)
-    skyPath.lineTo(width, 0f)
-    skyPath.lineTo(width, height)
-    skyPath.lineTo(0f, height)
-    skyPath.close()
-    drawPath(skyPath, Color(0xFF0D1B2A), style = androidx.compose.ui.graphics.Paint.Style.Fill)
-    
-    // Stars (parallax)
-    for (i in 0..30) {
-        val starX = (i * 120f + animOffset * 0.1f) % width
-        val starY = (i * 73f + i * 17f) % (height * 0.8f)
-        val alpha = 0.3f + 0.7f * (Math.sin((animOffset + i * 100) * 0.01f) * 0.5f + 0.5f)
-        drawCircle(Color.White.copy(alpha = alpha), Offset(starX, starY), 1.5f)
+@Composable
+private fun CenterOverlay(content: @Composable () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier
+                .padding(24.dp)
+                .background(Color(0xE60B1320), RoundedCornerShape(22.dp))
+                .padding(horizontal = 26.dp, vertical = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            content()
+        }
     }
-    
-    // Distant hills (parallax)
-    val hillPath = Path()
-    val hillOffset = (animOffset * 0.3f) % width
-    hillPath.moveTo(-hillOffset, height * 0.75f)
-    for (x in 0..(width / 80).toInt() + 2) {
-        val hx = x * 80f - hillOffset
-        val hy = height * 0.75f + (Math.sin(x * 0.5f + animOffset * 0.002f) * 30f).toFloat()
-        hillPath.lineTo(hx, hy)
+}
+
+// ---------------- Drawing ----------------
+
+private fun DrawScope.drawWorld(w: Float, h: Float, dist: Float, u: Float, t: Int) {
+    // Sky bands
+    drawRect(color = Color(0xFF0B1A2A), topLeft = Offset.Zero, size = Size(w, h))
+    drawRect(color = Color(0xFF10263B), topLeft = Offset(0f, h * 0.32f), size = Size(w, h * 0.68f))
+    drawRect(color = Color(0xFF17324A), topLeft = Offset(0f, h * 0.58f), size = Size(w, h * 0.42f))
+
+    // Stars (slow parallax)
+    val starShift = (dist * 0.05f) % w
+    for (i in 0 until 46) {
+        val sx = ((i * 97f + 31f - starShift) % w + w) % w
+        val sy = ((i * 61f + 17f) % (h * 0.58f)) + u * 5f
+        val twinkle = 0.35f + 0.45f * ((sin(i * 1.7f + t * 0.06f) + 1f) / 2f)
+        val r = if (i % 5 == 0) u * 1.8f else u * 1.0f
+        drawCircle(color = Color.White.copy(alpha = twinkle), radius = r, center = Offset(sx, sy))
     }
-    hillPath.lineTo(width + 100f, height)
-    hillPath.lineTo(-100f, height)
-    hillPath.close()
-    drawPath(hillPath, Color(0xFF1B263B), style = androidx.compose.ui.graphics.Paint.Style.Fill)
-    
-    // Mid hills
-    val midHillPath = Path()
-    val midHillOffset = (animOffset * 0.5f) % width
-    midHillPath.moveTo(-midHillOffset, height * 0.85f)
-    for (x in 0..(width / 60).toInt() + 2) {
-        val hx = x * 60f - midHillOffset
-        val hy = height * 0.85f + (Math.sin(x * 0.7f + animOffset * 0.003f) * 20f).toFloat()
-        midHillPath.lineTo(hx, hy)
-    }
-    midHillPath.lineTo(width + 100f, height)
-    midHillPath.lineTo(-100f, height)
-    midHillPath.close()
-    drawPath(midHillPath, Color(0xFF415A77), style = androidx.compose.ui.graphics.Paint.Style.Fill)
-    
+
+    // Moon
+    drawCircle(color = Color(0xFFFFF3C4).copy(alpha = 0.9f), radius = u * 20f, center = Offset(w * 0.82f, h * 0.16f))
+    drawCircle(color = Color(0xFF10263B), radius = u * 17f, center = Offset(w * 0.82f + u * 7f, h * 0.16f - u * 4f))
+
+    // Distant hills (parallax 0.15)
+    hillLayer(w, h, dist, 0.15f, base = h * 0.70f, amp = u * 26f, period = u * 90f, color = Color(0xFF16324A))
+    // Mid hills (parallax 0.35)
+    hillLayer(w, h, dist, 0.35f, base = h * 0.80f, amp = u * 20f, period = u * 64f, color = Color(0xFF214A63))
+    // Near hills (parallax 0.6)
+    hillLayer(w, h, dist, 0.60f, base = h * 0.885f, amp = u * 14f, period = u * 46f, color = Color(0xFF2D6076))
+
     // Ground
-    val groundPath = Path()
-    val groundOffset = (animOffset) % width
-    groundPath.moveTo(-groundOffset, height)
-    for (x in 0..(width / 40).toInt() + 2) {
-        val gx = x * 40f - groundOffset
-        val gy = height - (Math.sin(x * 0.3f + animOffset * 0.005f) * 15f + 30f).toFloat()
-        groundPath.lineTo(gx, gy)
+    val groundTop = h * 0.925f
+    drawRect(color = Color(0xFF0A1420), topLeft = Offset(0f, groundTop), size = Size(w, h - groundTop))
+    drawRect(color = Color(0xFF3D7A8C), topLeft = Offset(0f, groundTop), size = Size(w, u * 3f))
+    val dash = u * 46f
+    val off = dist % dash
+    var x = -off
+    while (x < w) {
+        drawRect(
+            color = Color(0xFF4FA3B8).copy(alpha = 0.8f),
+            topLeft = Offset(x, groundTop + u * 10f),
+            size = Size(u * 22f, u * 3f)
+        )
+        x += dash
     }
-    groundPath.lineTo(width + 100f, height)
-    groundPath.lineTo(-100f, height)
-    groundPath.close()
-    drawPath(groundPath, Color(0xFF778DA9), style = androidx.compose.ui.graphics.Paint.Style.Fill)
+
+    // Ground glow line
+    drawRect(
+        color = Color(0xFF7FD8E8).copy(alpha = 0.55f),
+        topLeft = Offset(0f, groundTop - u * 1.5f),
+        size = Size(w, u * 1.5f)
+    )
 }
 
-fun Canvas.drawObstacle(obs: Obstacle, width: Float, height: Float) {
-    val rect = androidx.compose.ui.geometry.Rect(
-        left = obs.x,
-        top = obs.y,
-        right = obs.x + obs.width,
-        bottom = obs.y + obs.height
+private fun DrawScope.hillLayer(
+    w: Float,
+    h: Float,
+    dist: Float,
+    factor: Float,
+    base: Float,
+    amp: Float,
+    period: Float,
+    color: Color
+) {
+    val offset = dist * factor
+    val path = Path()
+    path.moveTo(0f, h)
+    val step = w / 70f
+    var x = 0f
+    while (x <= w + step) {
+        val y = base + amp * sin((x + offset) / period * 2f * Math.PI.toFloat())
+        path.lineTo(x, y)
+        x += step
+    }
+    path.lineTo(w, h)
+    path.close()
+    drawPath(path, color)
+}
+
+private fun DrawScope.drawObstacle(o: Obstacle, w: Float, h: Float, u: Float) {
+    val body = Color(0xFF2E9B4F)
+    val edge = Color(0xFF1B5E20)
+    val light = Color(0xFF66D17A)
+    val capH = u * 15f
+    val capExtra = u * 5f
+
+    // Top pipe
+    val topH = max(0f, o.gapY)
+    drawRect(body, Offset(o.x, 0f), Size(o.width, topH))
+    drawRect(light, Offset(o.x + u * 5f, 0f), Size(u * 4f, topH))
+    // Bottom pipe
+    val botTop = o.gapY + o.gapHeight
+    val botH = max(0f, h - botTop)
+    drawRect(body, Offset(o.x, botTop), Size(o.width, botH))
+    drawRect(light, Offset(o.x + u * 5f, botTop), Size(u * 4f, botH))
+
+    // Caps
+    drawRoundRect(
+        color = edge,
+        topLeft = Offset(o.x - capExtra, topH - capH),
+        size = Size(o.width + capExtra * 2f, capH),
+        cornerRadius = CornerRadius(u * 3f, u * 3f)
     )
-    
-    // Pipe body
+    drawRoundRect(
+        color = edge,
+        topLeft = Offset(o.x - capExtra, botTop),
+        size = Size(o.width + capExtra * 2f, capH),
+        cornerRadius = CornerRadius(u * 3f, u * 3f)
+    )
+
+    // Warning stripes on the gap edges
     drawRect(
-        color = Color(0xFF2E7D32),
-        topLeft = Offset(obs.x, obs.y),
-        size = androidx.compose.ui.geometry.Size(obs.width, obs.height)
+        color = Color(0xFFFFD54F).copy(alpha = 0.9f),
+        topLeft = Offset(o.x, topH - capH * 0.35f),
+        size = Size(o.width, u * 2.4f)
     )
-    
-    // Pipe cap
-    val capHeight = 20f
-    val capWidth = obs.width + 10f
-    val capY = if (obs.isTop) obs.y + obs.height - capHeight else obs.y
     drawRect(
-        color = Color(0xFF1B5E20),
-        topLeft = Offset(obs.x - 5f, capY),
-        size = androidx.compose.ui.geometry.Size(capWidth, capHeight)
+        color = Color(0xFFFFD54F).copy(alpha = 0.9f),
+        topLeft = Offset(o.x, botTop + capH * 0.35f),
+        size = Size(o.width, u * 2.4f)
     )
-    
-    // Pipe detail lines
-    val linePaint = androidx.compose.ui.graphics.Paint()
-    linePaint.color = Color(0xFF1B5E20)
-    linePaint.strokeWidth = 2f
-    for (i in 0..2) {
-        val lineX = obs.x + obs.width * i / 3f + 5f
-        drawLine(
-            start = Offset(lineX, obs.y),
-            end = Offset(lineX, obs.y + obs.height),
-            color = Color(0xFF1B5E20),
-            strokeWidth = 2f
+}
+
+private fun DrawScope.drawCoin(c: Coin, w: Float, u: Float, t: Int) {
+    val pulse = 0.85f + 0.15f * sin(t * 0.12f + c.x * 0.03f)
+    val r = u * 9f * pulse
+    drawCircle(color = Color(0xFFFFD700).copy(alpha = 0.22f), radius = r * 1.9f, center = Offset(c.x, c.y))
+    drawCircle(color = Color(0xFFFFC107), radius = r, center = Offset(c.x, c.y))
+    drawCircle(color = Color(0xFFFFF176), radius = r * 0.62f, center = Offset(c.x, c.y))
+    drawRect(
+        color = Color(0xFFB8860B),
+        topLeft = Offset(c.x - u * 1.6f, c.y - r * 0.5f),
+        size = Size(u * 3.2f, r)
+    )
+}
+
+private fun DrawScope.drawPlayer(px: Float, py: Float, r: Float, pressed: Boolean, t: Int, u: Float) {
+    // Jetpack flame when holding
+    if (pressed) {
+        val flick = 0.65f + 0.35f * sin(t * 0.9f)
+        val fp = Path()
+        fp.moveTo(px - r * 0.72f, py + r * 0.15f)
+        fp.lineTo(px - r * 1.55f - r * flick, py + r * 0.85f)
+        fp.lineTo(px - r * 0.72f, py + r * 1.5f)
+        fp.close()
+        drawPath(fp, Color(0xFFFF6D00))
+        val fp2 = Path()
+        fp2.moveTo(px - r * 0.82f, py + r * 0.45f)
+        fp2.lineTo(px - r * 1.25f - r * flick * 0.5f, py + r * 0.85f)
+        fp2.lineTo(px - r * 0.82f, py + r * 1.2f)
+        fp2.close()
+        drawPath(fp2, Color(0xFFFFD600))
+    }
+
+    // Jetpack pack
+    drawRoundRect(
+        color = Color(0xFF546E7A),
+        topLeft = Offset(px - r * 0.98f, py - r * 0.72f),
+        size = Size(r * 0.62f, r * 1.44f),
+        cornerRadius = CornerRadius(r * 0.22f, r * 0.22f)
+    )
+    drawRoundRect(
+        color = Color(0xFF90A4AE),
+        topLeft = Offset(px - r * 0.92f, py - r * 0.5f),
+        size = Size(r * 0.34f, r * 0.34f),
+        cornerRadius = CornerRadius(r * 0.1f, r * 0.1f)
+    )
+
+    // Body
+    drawCircle(color = Color(0xFF42A5F5), radius = r, center = Offset(px, py))
+
+    // Helmet dome
+    drawArc(
+        color = Color(0xFF1E88E5),
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = true,
+        topLeft = Offset(px - r * 0.92f, py - r * 0.95f),
+        size = Size(r * 1.84f, r * 1.5f)
+    )
+
+    // Goggles
+    drawRoundRect(
+        color = Color(0xFF0D47A1),
+        topLeft = Offset(px - r * 0.62f, py - r * 0.30f),
+        size = Size(r * 1.24f, r * 0.56f),
+        cornerRadius = CornerRadius(r * 0.28f, r * 0.28f)
+    )
+    drawCircle(color = Color.White, radius = r * 0.21f, center = Offset(px - r * 0.28f, py - r * 0.03f))
+    drawCircle(color = Color.White, radius = r * 0.21f, center = Offset(px + r * 0.28f, py - r * 0.03f))
+    drawCircle(
+        color = Color(0xFF0D47A1),
+        radius = r * 0.1f,
+        center = Offset(px - r * 0.28f + r * 0.07f, py - r * 0.03f)
+    )
+    drawCircle(
+        color = Color(0xFF0D47A1),
+        radius = r * 0.1f,
+        center = Offset(px + r * 0.28f + r * 0.07f, py - r * 0.03f)
+    )
+
+    // Mouth: smile when flying, small "o" when falling
+    if (pressed) {
+        drawArc(
+            color = Color(0xFF0D47A1),
+            startAngle = 20f,
+            sweepAngle = 140f,
+            useCenter = false,
+            topLeft = Offset(px - r * 0.3f, py + r * 0.1f),
+            size = Size(r * 0.6f, r * 0.4f),
+            style = Stroke(width = r * 0.1f)
+        )
+    } else {
+        drawCircle(
+            color = Color(0xFF0D47A1),
+            radius = r * 0.14f,
+            center = Offset(px, py + r * 0.42f)
         )
     }
-}
 
-fun Canvas.drawCoin(coin: Coin, width: Float, height: Float) {
-    val pulse = (System.currentTimeMillis() % 1000) / 1000f
-    val scale = 1f + 0.15f * Math.sin(pulse * 2 * Math.PI)
-    val r = coin.radius * scale
-    
-    // Coin glow
-    drawCircle(
-        color = Color(0xFFFFD700).copy(alpha = 0.3f),
-        center = Offset(coin.x, coin.y),
-        radius = r + 4f
+    // Scarf / exhaust accent
+    drawLine(
+        color = Color(0xFFFF7043),
+        start = Offset(px - r * 0.9f, py + r * 0.1f),
+        end = Offset(px - r * 1.5f - r * 0.25f * sin(t * 0.5f), py + r * 0.35f),
+        strokeWidth = r * 0.16f
     )
-    
-    // Coin body
-    drawCircle(
-        color = Color(0xFFFFD700),
-        center = Offset(coin.x, coin.y),
-        radius = r
-    )
-    
-    // Coin inner circle
-    drawCircle(
-        color = Color(0xFFF9C74F),
-        center = Offset(coin.x, coin.y),
-        radius = r * 0.7f
-    )
-    
-    // Dollar sign
-    drawText(
-        text = "\$",
-        topLeft = Offset(coin.x - r * 0.35f, coin.y - r * 0.5f),
-        color = Color(0xFF8B6914),
-        fontSize = r * 1.2f,
-        fontWeight = FontWeight.Bold
-    )
-}
-
-fun Canvas.drawPlayer(
-    player: Player,
-    width: Float,
-    height: Float,
-    isPressed: Boolean,
-    transition: InfiniteTransition
-) {
-    val pulse = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animationSpec = tween(800, easing = { it }),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "pulse"
-    ).value
-    
-    val x = player.x
-    val y = player.y
-    val r = player.radius
-    
-    // Jetpack flame when pressed
-    if (isPressed) {
-        val flameHeight = 25f + 15f * pulse
-        val flamePath = Path()
-        flamePath.moveTo(x - r * 0.8f, y + r * 0.5f)
-        flamePath.lineTo(x - r * 0.3f, y + r * 0.5f + flameHeight)
-        flamePath.lineTo(x - r * 1.3f, y + r * 0.5f + flameHeight * 0.7f)
-        flamePath.close()
-        
-        // Outer flame
-        drawPath(flamePath, Color(0xFFFF6B00), style = androidx.compose.ui.graphics.Paint.Style.Fill)
-        
-        // Inner flame
-        val innerPath = Path()
-        innerPath.moveTo(x - r * 0.7f, y + r * 0.5f)
-        innerPath.lineTo(x - r * 0.4f, y + r * 0.5f + flameHeight * 0.8f)
-        innerPath.lineTo(x - r * 1.0f, y + r * 0.5f + flameHeight * 0.5f)
-        innerPath.close()
-        drawPath(innerPath, Color(0xFFFFD700), style = androidx.compose.ui.graphics.Paint.Style.Fill)
-        
-        // Flame particles
-        for (i in 0..3) {
-            val px = x - r * (0.7f + 0.3f * Math.random()) - 5f
-            val py = y + r * 0.5f + (Math.random() * flameHeight).toFloat()
-            val pr = (2f + 3f * Math.random()).toFloat()
-            drawCircle(Color(0xFFFF6B00).copy(alpha = 0.6f), Offset(px, py), pr)
-        }
-    }
-    
-    // Jetpack body
-    drawRect(
-        color = Color(0xFF37474F),
-        topLeft = Offset(x - r * 1.2f, y - r * 0.8f),
-        size = androidx.compose.ui.geometry.Size(r * 0.6f, r * 1.6f)
-    )
-    drawRect(
-        color = Color(0xFF546E7A),
-        topLeft = Offset(x - r * 1.15f, y - r * 0.7f),
-        size = androidx.compose.ui.geometry.Size(r * 0.5f, r * 0.3f)
-    )
-    drawRect(
-        color = Color(0xFF546E7A),
-        topLeft = Offset(x - r * 1.15f, y + r * 0.2f),
-        size = androidx.compose.ui.geometry.Size(r * 0.5f, r * 0.3f)
-    )
-    
-    // Player body (character)
-    val bodyPath = Path()
-    bodyPath.addCircle(x, y, r, androidx.compose.ui.graphics.Path.Direction.CW)
-    drawPath(bodyPath, Color(0xFF42A5F5), style = androidx.compose.ui.graphics.Paint.Style.Fill)
-    
-    // Body highlight
-    drawCircle(
-        color = Color(0xFF90CAF9),
-        center = Offset(x - r * 0.3f, y - r * 0.3f),
-        radius = r * 0.4f
-    )
-    
-    // Face - eyes
-    val eyeY = y - r * 0.15f
-    val eyeOffset = r * 0.35f
-    
-    // Left eye
-    drawCircle(Color.White, Offset(x - eyeOffset, eyeY), r * 0.22f)
-    drawCircle(Color(0xFF1565C0), Offset(x - eyeOffset + (if (isPressed) r * 0.05f else 0f), eyeY), r * 0.12f)
-    
-    // Right eye
-    drawCircle(Color.White, Offset(x + eyeOffset, eyeY), r * 0.22f)
-    drawCircle(Color(0xFF1565C0), Offset(x + eyeOffset + (if (isPressed) r * 0.05f else 0f), eyeY), r * 0.12f)
-    
-    // Mouth
-    val mouthPath = Path()
-    val mouthY = y + r * 0.25f
-    if (isPressed) {
-        mouthPath.moveTo(x - r * 0.2f, mouthY)
-        mouthPath.cubicTo(x - r * 0.2f, mouthY + r * 0.15f, x + r * 0.2f, mouthY + r * 0.15f, x + r * 0.2f, mouthY)
-    } else {
-        mouthPath.moveTo(x - r * 0.2f, mouthY)
-        mouthPath.cubicTo(x - r * 0.2f, mouthY - r * 0.1f, x + r * 0.2f, mouthY - r * 0.1f, x + r * 0.2f, mouthY)
-    }
-    drawPath(mouthPath, Color(0xFF0D47A1), style = androidx.compose.ui.graphics.Paint.Style.Stroke, strokeWidth = 3f)
-    
-    // Helmet/headgear accent
-    val helmetPath = Path()
-    helmetPath.moveTo(x - r * 0.7f, y - r * 0.7f)
-    helmetPath.cubicTo(x - r * 0.7f, y - r * 0.9f, x + r * 0.7f, y - r * 0.9f, x + r * 0.7f, y - r * 0.7f)
-    helmetPath.cubicTo(x + r * 0.7f, y - r * 0.5f, x - r * 0.7f, y - r * 0.5f, x - r * 0.7f, y - r * 0.7f)
-    drawPath(helmetPath, Color(0xFF1E88E5).copy(alpha = 0.6f), style = androidx.compose.ui.graphics.Paint.Style.Fill)
 }
