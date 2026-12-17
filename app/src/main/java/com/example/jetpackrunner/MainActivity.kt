@@ -6,6 +6,7 @@ import android.media.ToneGenerator
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -16,11 +17,13 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +53,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -86,7 +91,11 @@ fun GameScreen() {
     // ---- État du jeu ----
     var gameState by remember { mutableStateOf(GameState.MENU) }
     var score by remember { mutableIntStateOf(0) }
-    var best by remember { mutableIntStateOf(prefs.getInt("best", 0)) }
+    var best by remember {
+        mutableIntStateOf(
+            runCatching { prefs.getInt("best", 0) }.getOrDefault(0).coerceAtLeast(0)
+        )
+    }
     var newRecord by remember { mutableStateOf(false) }
     var playerY by remember { mutableFloatStateOf(0f) }
     var velocity by remember { mutableFloatStateOf(0f) }
@@ -103,6 +112,12 @@ fun GameScreen() {
     var shake by remember { mutableFloatStateOf(0f) }
     var flash by remember { mutableFloatStateOf(0f) }
     var hintVisible by remember { mutableStateOf(false) }
+    var soundOn by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("sound_on", true) }.getOrDefault(true))
+    }
+    var hapticsOn by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("haptics_on", true) }.getOrDefault(true))
+    }
 
     val obstacles = remember { mutableStateListOf<Obstacle>() }
     val coins = remember { mutableStateListOf<Coin>() }
@@ -117,11 +132,21 @@ fun GameScreen() {
     }
 
     fun playTone(type: Int) {
-        runCatching { tone?.startTone(type, 80) }
+        if (soundOn) runCatching { tone?.startTone(type, 80) }
     }
 
     fun haptic(type: Int) {
-        runCatching { view.performHapticFeedback(type) }
+        if (hapticsOn) runCatching { view.performHapticFeedback(type) }
+    }
+
+    fun toggleSound() {
+        soundOn = !soundOn
+        prefs.edit().putBoolean("sound_on", soundOn).apply()
+    }
+
+    fun toggleHaptics() {
+        hapticsOn = !hapticsOn
+        prefs.edit().putBoolean("haptics_on", hapticsOn).apply()
     }
 
     fun spawnBurst(x: Float, y: Float, color: Color, count: Int) {
@@ -146,7 +171,7 @@ fun GameScreen() {
     }
 
     fun resetGame() {
-        val fresh = !prefs.getBoolean("tutorial_seen", false)
+        val fresh = !runCatching { prefs.getBoolean("tutorial_seen", false) }.getOrDefault(false)
         hintVisible = fresh
         if (fresh) prefs.edit().putBoolean("tutorial_seen", true).apply()
         playerY = screenH / 2f
@@ -157,7 +182,7 @@ fun GameScreen() {
         combo = 0
         comboTimer = 0f
         shieldTime = 0f
-        nextShieldAt = 700f
+        nextShieldAt = GameRules.FIRST_SHIELD_RUN
         obstacles.clear()
         coins.clear()
         orbs.clear()
@@ -183,7 +208,8 @@ fun GameScreen() {
         if (score > best) {
             best = score
             newRecord = true
-            prefs.edit().putInt("best", best).apply()
+            // commit() : écriture disque immédiate et synchrone (un seul enregistrement par record).
+            prefs.edit().putInt("best", best).commit()
         }
         playTone(ToneGenerator.TONE_PROP_NACK)
         haptic(HapticFeedbackConstants.LONG_PRESS)
@@ -198,13 +224,31 @@ fun GameScreen() {
     // Mise en pause automatique quand l'application passe en arrière-plan.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && gameState == GameState.PLAYING) {
+            if (event == Lifecycle.Event.ON_STOP &&
+                GameRules.nextState(gameState, GameAction.BACKGROUND) == GameState.PAUSED
+            ) {
                 pressed = false
                 gameState = GameState.PAUSED
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Bouton Retour : PLAYING -> PAUSE ; PAUSE ou GAME_OVER -> MENU (règle : GameRules.nextState).
+    BackHandler(enabled = gameState != GameState.MENU) {
+        when (GameRules.nextState(gameState, GameAction.BACK)) {
+            GameState.PAUSED -> pauseGame()
+            GameState.MENU -> gameState = GameState.MENU
+            else -> Unit
+        }
+    }
+
+    // Garder l'écran allumé pendant une partie (pause comprise).
+    val keepAwake = gameState == GameState.PLAYING || gameState == GameState.PAUSED
+    DisposableEffect(keepAwake) {
+        view.keepScreenOn = keepAwake
+        onDispose { view.keepScreenOn = false }
     }
 
     // Horloge d'animation : rafraîchit l'écran, atténue le tremblement et le flash.
@@ -232,35 +276,30 @@ fun GameScreen() {
             val w = screenW
             val h = screenH
             if (w <= 0f || h <= 0f) continue
-            val u = w / 360f
-            val r = u * 16f
-            val px = w * 0.22f
+            val u = w / GameRules.DESIGN_WIDTH
+            val r = u * GameRules.PLAYER_RADIUS
+            val px = w * GameRules.PLAYER_X_FRACTION
 
-            // Difficulté progressive
+            // Difficulté progressive (règles dans GameRules, testées sur JVM)
             val runUnits = distance / u
-            val speed = u * (140f + min(135f, runUnits * 0.018f))
-            val gravity = u * 2100f
-            val thrust = -u * 4000f
-            val maxFall = u * 1250f
-            val maxRise = -u * 900f
+            val speed = GameRules.speed(runUnits, u)
+            val gravity = u * GameRules.GRAVITY
+            val thrust = -u * GameRules.THRUST
+            val maxFall = u * GameRules.MAX_FALL
+            val maxRise = -u * GameRules.MAX_RISE
 
             // Physique du héros
             velocity = if (pressed) max(maxRise, velocity + thrust * dt)
             else min(maxFall, velocity + gravity * dt)
             playerY += velocity * dt
             distance += speed * dt
-            score = (runUnits * 0.1f).toInt() + coinScore
+            score = GameRules.score(runUnits, coinScore)
 
             // Le héros est borné par le plafond et le sol (seuls les lasers sont mortels).
-            val topLimit = r * 0.9f
-            val bottomLimit = h - r * 0.9f
-            if (playerY < topLimit) {
-                playerY = topLimit
-                if (velocity < 0f) velocity = 0f
-            }
-            if (playerY > bottomLimit) {
-                playerY = bottomLimit
-                if (velocity > 0f) velocity = 0f
+            val clampedY = GameRules.clampPlayerY(playerY, r, h)
+            if (clampedY != playerY) {
+                playerY = clampedY
+                velocity = 0f
             }
 
             // Minuteries
@@ -342,18 +381,25 @@ fun GameScreen() {
                 while (particles.size > 260) particles.removeAt(0)
             }
 
-            // Apparition des portails laser
-            val spacing = u * (255f - min(55f, runUnits * 0.009f))
-            if (obstacles.isEmpty() || obstacles.last().x < w - spacing) {
-                val gapH = u * (250f - min(58f, runUnits * 0.012f))
-                val minTop = h * 0.13f
-                val maxTop = h * 0.87f - gapH
-                val gapTop = minTop + Random.nextFloat() * max(0f, maxTop - minTop)
-                obstacles.add(Obstacle(w + u * 40f, gapTop, gapH, u * 16f))
+            // Apparition des portails laser (le premier arrive après un court temps d'adaptation).
+            val spacing = GameRules.spacing(runUnits, u)
+            if (runUnits > GameRules.FIRST_OBSTACLE_RUN &&
+                (obstacles.isEmpty() || obstacles.last().x < w - spacing)
+            ) {
+                val gapH = GameRules.gapHeight(runUnits, u)
+                val gapTop = GameRules.gapTop(Random, h, gapH)
+                obstacles.add(
+                    Obstacle(
+                        w + u * GameRules.OBSTACLE_SPAWN_OFFSET,
+                        gapTop,
+                        gapH,
+                        u * GameRules.OBSTACLE_WIDTH
+                    )
+                )
             }
 
             // Apparition des pièces (rangées ondulées)
-            if (coins.isEmpty() || coins.last().x < w - u * 175f) {
+            if (coins.isEmpty() || coins.last().x < w - u * GameRules.COIN_SPAWN_INTERVAL) {
                 if (Random.nextFloat() < 0.82f) {
                     val n = 3 + Random.nextInt(3)
                     val baseY = h * (0.2f + Random.nextFloat() * 0.52f)
@@ -366,21 +412,14 @@ fun GameScreen() {
             // Apparition des orbes de bouclier
             if (runUnits > nextShieldAt) {
                 orbs.add(ShieldOrb(w + u * 40f, h * (0.25f + Random.nextFloat() * 0.5f)))
-                nextShieldAt += 650f + Random.nextFloat() * 400f
+                nextShieldAt = GameRules.nextShieldRun(nextShieldAt, Random)
             }
 
             // ---- Collisions ----
-            val pLeft = px - r * 0.72f
-            val pRight = px + r * 0.72f
-            val pTop = playerY - r * 0.72f
-            val pBottom = playerY + r * 0.72f
-
             var hitIndex = -1
             for (j in obstacles.indices) {
                 val o = obstacles[j]
-                val hitX = pRight > o.x && pLeft < o.x + o.width
-                val inGap = pTop > o.gapTop && pBottom < o.gapTop + o.gapHeight
-                if (hitX && !inGap) {
+                if (GameRules.hitsObstacle(px, playerY, r, o)) {
                     hitIndex = j
                     break
                 }
@@ -407,12 +446,12 @@ fun GameScreen() {
                 val c = coins[i]
                 val dx = c.x - px
                 val dy = c.y - playerY
-                val reach = r + u * 18f
+                val reach = GameRules.coinReach(r, u)
                 if (dx * dx + dy * dy < reach * reach) {
                     coins.removeAt(i)
-                    combo = min(9, combo + 1)
-                    comboTimer = 2.2f
-                    val gain = 10 * combo
+                    combo = GameRules.nextCombo(combo)
+                    comboTimer = GameRules.COMBO_WINDOW
+                    val gain = GameRules.coinGain(combo)
                     coinScore += gain
                     score += gain
                     spawnBurst(c.x, c.y, Color(0xFFFFD54F), 8)
@@ -429,10 +468,10 @@ fun GameScreen() {
                 val o = orbs[i]
                 val dx = o.x - px
                 val dy = o.y - playerY
-                val reach = r + u * 20f
+                val reach = GameRules.shieldReach(r, u)
                 if (dx * dx + dy * dy < reach * reach) {
                     orbs.removeAt(i)
-                    shieldTime = 7f
+                    shieldTime = GameRules.SHIELD_DURATION
                     spawnBurst(o.x, o.y, Color(0xFF4DD0E1), 12)
                     floatTexts.add(FloatText(o.x, o.y, "BOUCLIER", 0.8f, Color(0xFF4DD0E1)))
                     playTone(ToneGenerator.TONE_PROP_ACK)
@@ -469,7 +508,7 @@ fun GameScreen() {
                 }
         ) {
             val t = tick
-            val u = size.width / 360f
+            val u = size.width / GameRules.DESIGN_WIDTH
             val w = size.width
             val h = size.height
             val scroll = if (gameState == GameState.PLAYING || gameState == GameState.PAUSED) distance else t * 0.9f
@@ -484,7 +523,7 @@ fun GameScreen() {
                 for (c in coins) drawCoin(c, u, t)
                 for (o in orbs) drawShieldOrb(o, u, t)
                 drawParticles(particles)
-                drawPlayer(w * 0.22f, playerY, u * 16f, pressed, shieldTime, t, u)
+                drawPlayer(w * GameRules.PLAYER_X_FRACTION, playerY, u * GameRules.PLAYER_RADIUS, pressed, shieldTime, t, u)
                 drawFloatTexts(floatTexts, u)
             }
 
@@ -521,12 +560,18 @@ fun GameScreen() {
                 if (gameState == GameState.PLAYING || gameState == GameState.PAUSED) {
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .background(Color(0xB305020F), RoundedCornerShape(14.dp))
+                            .semantics {
+                                contentDescription =
+                                    if (gameState == GameState.PLAYING) "Pause" else "Reprendre"
+                            }
                             .clickable {
                                 if (gameState == GameState.PLAYING) pauseGame()
                                 else if (gameState == GameState.PAUSED) gameState = GameState.PLAYING
                             }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (gameState == GameState.PLAYING) "II" else "▶",
@@ -582,10 +627,22 @@ fun GameScreen() {
         }
 
         when (gameState) {
-            GameState.MENU -> MenuOverlay(best = best, onStart = { resetGame() })
+            GameState.MENU -> MenuOverlay(
+                best = best,
+                soundOn = soundOn,
+                hapticsOn = hapticsOn,
+                onToggleSound = { toggleSound() },
+                onToggleHaptics = { toggleHaptics() },
+                onStart = { resetGame() }
+            )
             GameState.PAUSED -> PauseOverlay(
+                soundOn = soundOn,
+                hapticsOn = hapticsOn,
+                onToggleSound = { toggleSound() },
+                onToggleHaptics = { toggleHaptics() },
                 onResume = { gameState = GameState.PLAYING },
-                onRestart = { resetGame() }
+                onRestart = { resetGame() },
+                onMenu = { gameState = GameState.MENU }
             )
             GameState.GAME_OVER -> GameOverOverlay(
                 score = score,
@@ -619,7 +676,14 @@ private fun OverlayScrim(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun MenuOverlay(best: Int, onStart: () -> Unit) {
+private fun MenuOverlay(
+    best: Int,
+    soundOn: Boolean,
+    hapticsOn: Boolean,
+    onToggleSound: () -> Unit,
+    onToggleHaptics: () -> Unit,
+    onStart: () -> Unit
+) {
     OverlayScrim {
         Text(
             text = "JETPACK",
@@ -669,6 +733,8 @@ private fun MenuOverlay(best: Int, onStart: () -> Unit) {
         ) {
             Text(text = "JOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
+        Spacer(Modifier.height(10.dp))
+        SettingsRow(soundOn, hapticsOn, onToggleSound, onToggleHaptics)
         Spacer(Modifier.height(8.dp))
         Text(
             text = "Attrape les orbes cyan pour un bouclier.\nLes pièces enchaînées montent ton combo.",
@@ -680,7 +746,15 @@ private fun MenuOverlay(best: Int, onStart: () -> Unit) {
 }
 
 @Composable
-private fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit) {
+private fun PauseOverlay(
+    soundOn: Boolean,
+    hapticsOn: Boolean,
+    onToggleSound: () -> Unit,
+    onToggleHaptics: () -> Unit,
+    onResume: () -> Unit,
+    onRestart: () -> Unit,
+    onMenu: () -> Unit
+) {
     OverlayScrim {
         Text(text = "PAUSE", color = Color(0xFF4DD0E1), fontSize = 42.sp, fontWeight = FontWeight.Black)
         Spacer(Modifier.height(4.dp))
@@ -700,6 +774,43 @@ private fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit) {
         TextButton(onClick = onRestart) {
             Text(text = "RECOMMENCER", color = Color(0xFFB9A7FF), fontSize = 15.sp)
         }
+        TextButton(onClick = onMenu) {
+            Text(text = "MENU", color = Color(0xFFB9A7FF), fontSize = 15.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        SettingsRow(soundOn, hapticsOn, onToggleSound, onToggleHaptics)
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    soundOn: Boolean,
+    hapticsOn: Boolean,
+    onToggleSound: () -> Unit,
+    onToggleHaptics: () -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        SettingChip(label = "SON", enabled = soundOn, onClick = onToggleSound)
+        SettingChip(label = "VIBRATIONS", enabled = hapticsOn, onClick = onToggleHaptics)
+    }
+}
+
+@Composable
+private fun SettingChip(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .background(Color(0xFF1B1235), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "$label : ${if (enabled) "OUI" else "NON"}",
+            color = if (enabled) Color(0xFF4DD0E1) else Color(0xFF8A80A8),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

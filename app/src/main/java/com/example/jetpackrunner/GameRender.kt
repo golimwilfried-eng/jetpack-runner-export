@@ -57,6 +57,35 @@ internal fun DrawScope.drawSky(w: Float, h: Float, t: Int, scroll: Float, u: Flo
     drawCircle(Color(0xFFE6CF8F).copy(alpha = 0.55f), mr * 0.22f, Offset(mx - mr * 0.35f, my - mr * 0.15f))
     drawCircle(Color(0xFFE6CF8F).copy(alpha = 0.45f), mr * 0.16f, Offset(mx + mr * 0.28f, my + mr * 0.25f))
     drawCircle(Color(0xFFE6CF8F).copy(alpha = 0.40f), mr * 0.12f, Offset(mx + mr * 0.10f, my - mr * 0.42f))
+
+    drawShootingStar(w, h, t, u)
+}
+
+/** Étoile filante : une traînée brève qui traverse le ciel toutes les ~4,3 s (aucun état ajouté). */
+private fun DrawScope.drawShootingStar(w: Float, h: Float, t: Int, u: Float) {
+    val period = 260
+    val phase = t % period
+    if (phase > 34) return
+    val progress = phase / 34f
+    val startX = w * 0.88f
+    val startY = h * 0.08f
+    val endX = w * 0.36f
+    val endY = h * 0.34f
+    val x = startX + (endX - startX) * progress
+    val y = startY + (endY - startY) * progress
+    val tailT = (progress - 0.28f).coerceAtLeast(0f)
+    val tailX = startX + (endX - startX) * tailT
+    val tailY = startY + (endY - startY) * tailT
+    val alpha = (sin(progress * Math.PI) * 0.85f).toFloat().coerceIn(0f, 1f)
+    if (alpha <= 0f) return
+    drawLine(
+        color = Color(0xFFB3E5FC).copy(alpha = alpha * 0.75f),
+        start = Offset(tailX, tailY),
+        end = Offset(x, y),
+        strokeWidth = u * 2.2f,
+        cap = StrokeCap.Round
+    )
+    drawCircle(Color.White.copy(alpha = alpha), u * 2.6f, Offset(x, y))
 }
 
 /** Deux rangées d'immeubles néon en parallaxe (lointaine puis proche). */

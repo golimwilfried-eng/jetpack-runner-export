@@ -2,16 +2,20 @@
 
 Jeu **endless runner** (style Jetpack Joyride) pour Android, entièrement dessiné avec **Jetpack Compose Canvas** — aucune image externe, aucun moteur tiers.
 
+Version **1.2.0** (versionCode 2) — itération de conception v3.
+
 ## Gameplay
 
 - **Contrôle** : maintiens l'écran pour voler avec le jetpack, relâche pour retomber.
-- **Le héros** est borné par le plafond et le sol ; seuls les **portails laser** sont mortels.
-- **Pièces** : rangées ondulées à attraper ; chaque pièce enchaînée monte le **combo** (×2 … ×9) et rapporte 10 × combo points.
-- **Orbe de bouclier** (cyan) : absorbe un impact laser.
-- **Difficulté progressive** : la vitesse augmente, les portails se rapprochent et leur passage se réduit.
-- **Score** : distance × 0,1 + points des pièces. Le **meilleur score** est conservé (SharedPreferences).
-- **Écrans** : menu, jeu, pause (bouton II ou mise en pause automatique en arrière-plan), game over, rejouer / menu.
-- **Feel** : flamme animée + traînée de particules, explosions, tremblement d'écran, flash, vibrations, sons courts (ToneGenerator, silencieux si indisponible), aide au premier lancement.
+- Le héros est borné par le plafond et le sol (**seuls les portails laser tuent**).
+- **Portails laser** : deux barres magenta avec une ouverture ; il faut passer dans l'ouverture.
+  La vitesse monte de 140 à 250 u/s, l'ouverture rétrécit de 250 à 192 u, l'espacement de 255 à 230 u.
+- **Pièces** : rangées ondulées ; chaque pièce enchaînée monte le **combo** (×1 … ×9) et rapporte 10 × combo points ; le combo retombe après 2,2 s sans pièce.
+- **Orbe de bouclier** (cyan) : absorbe un impact laser (7 s d'aura, disparaît après l'impact).
+- **Score** : distance × 0,1 + points des pièces. Le **meilleur score** est conservé localement.
+- **Écrans** : menu, jeu, pause, game over, rejouer / menu.
+- **Confort** : réglages SON et VIBRATIONS (mémorisés), bouton Retour → pause, écran allumé pendant la partie, portrait verrouillé.
+- **Feel** : flamme animée + traînée de particules, explosions, tremblement d'écran, flash, vibrations, sons courts (ToneGenerator, silencieux si indisponible), aide au premier lancement, étoile filante.
 
 ## Direction artistique — Neon City
 
@@ -21,24 +25,47 @@ Ciel nocturne en dégradé, étoiles scintillantes, lune, deux rangées d'immeub
 
 | Fichier | Rôle |
 |---|---|
-| `MainActivity.kt` | activité, état du jeu, boucle `withFrameNanos`, physique, collisions, entrées, HUD, menus |
-| `GameModel.kt` | types (`GameState`, `Obstacle`, `Coin`, `ShieldOrb`, `Particle`, `FloatText`) |
-| `GameRender.kt` | fonctions de dessin Canvas (ciel, ville, sol, portails, pièces, héros, particules, textes) |
-| `ui/theme/Theme.kt` | thème Material 3 |
-| `res/drawable/ic_launcher*.xml` | icône vectorielle du héros |
+| `app/src/main/java/com/example/jetpackrunner/MainActivity.kt` | activité, état Compose, boucle `withFrameNanos`, entrées, HUD, calques menu/pause/game over, réglages, écran allumé |
+| `app/src/main/java/com/example/jetpackrunner/GameRules.kt` | module pur sans Android : formules, collision, combo, bornes, table de transition d'état |
+| `app/src/main/java/com/example/jetpackrunner/GameRender.kt` | dessin Canvas (ciel, ville, sol, portails, pièces, héros, particules, textes, étoile filante) |
+| `app/src/main/java/com/example/jetpackrunner/GameModel.kt` | types (`GameState`, `Obstacle`, `Coin`, `ShieldOrb`, `Particle`, `FloatText`) |
+| `app/src/test/java/com/example/jetpackrunner/GameRulesTest.kt` | 21 tests JUnit 4 des règles (dont simulation de joignabilité) |
+| `app/src/main/java/com/example/jetpackrunner/ui/theme/Theme.kt` | thème Material 3 |
+| `app/src/main/res/drawable/ic_launcher*.xml` | icône vectorielle du héros |
+| `docs/designs/jetpack-runner-v3.md` | conception v3 (revue Goldfish / EGM) |
+| `docs/egm/` | rapports de revue et relevé de résolution |
+| `docs/CHANGELOG.md` | historique des versions |
 
-## Compiler
+## Compiler et tester
 
 Prérequis : JDK 17, Android SDK platform 34 + build-tools 34.0.0.
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 # APK : app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Sur le poste de développement (Windows, Gradle 8.2 installé localement, `JAVA_HOME` sur JDK 17) :
+
+```powershell
+gradle.bat --console=plain testDebugUnitTest assembleDebug
+```
+
+Résultats du 17/12/2026 : BUILD SUCCESSFUL, **21 tests, 0 échec**.
+
 La configuration de signature `debug` pointe sur `debug.keystore` (clé de debug locale, mot de passe `android`) afin que le build fonctionne sans écrire dans `~/.android`.
+
+## Installer sur un téléphone
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Sur le Xiaomi de test, MIUI refusait `adb install` (`INSTALL_FAILED_USER_RESTRICTED`) : l'APK a été installé par le menu « MISE À JOUR » du gestionnaire de paquets, depuis `/sdcard/Download/jetpack-runner.apk`.
+Pour revenir à une version précédente : `adb install -r -d ancien.apk` (`-d` autorise la baisse de versionCode) — une désinstallation efface les préférences locales.
 
 ## Notes
 
-- `minSdk 24`, `targetSdk 34`, Kotlin 1.9.20, Compose BOM implicite (ui/material3 1.6.0 / 1.2.0), AGP 8.2.0.
+- `minSdk 24`, `targetSdk 34`, Kotlin 1.9.20, Compose UI 1.6.0 / Material3 1.2.0, AGP 8.2.0.
 - Tout le rendu est vectoriel — aucun asset binaire.
+- Limites connues : le rendu v2 alloue encore quelques `Path`/`Brush` par image (dette) ; l'invariant de joignabilité suppose un écran de hauteur ≤ 900 u et un héros partant de l'arrêt au centre de l'ouverture précédente ; le verrouillage portrait peut être ignoré par Android 12+ sur grand écran ; `best` est écrit au game over seulement.
