@@ -1,28 +1,36 @@
 package com.example.jetpackrunner
 
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -34,20 +42,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.jetpackrunner.ui.theme.JetpackRunnerTheme
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -58,10 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             JetpackRunnerTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color(0xFF0D1B2A)
-                ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF05020F)) {
                     GameScreen()
                 }
             }
@@ -69,59 +76,152 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class GameState { MENU, PLAYING, GAME_OVER }
-
-private class Obstacle(
-    var x: Float,
-    val gapY: Float,
-    val gapHeight: Float,
-    val width: Float
-)
-
-private class Coin(
-    var x: Float,
-    var y: Float
-)
-
 @Composable
 fun GameScreen() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val prefs = remember { context.getSharedPreferences("jetpack_runner", Context.MODE_PRIVATE) }
+
+    // ---- État du jeu ----
     var gameState by remember { mutableStateOf(GameState.MENU) }
     var score by remember { mutableIntStateOf(0) }
-    var best by remember { mutableIntStateOf(0) }
+    var best by remember { mutableIntStateOf(prefs.getInt("best", 0)) }
+    var newRecord by remember { mutableStateOf(false) }
     var playerY by remember { mutableFloatStateOf(0f) }
     var velocity by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
     var distance by remember { mutableFloatStateOf(0f) }
     var coinScore by remember { mutableIntStateOf(0) }
+    var combo by remember { mutableIntStateOf(0) }
+    var comboTimer by remember { mutableFloatStateOf(0f) }
+    var shieldTime by remember { mutableFloatStateOf(0f) }
+    var nextShieldAt by remember { mutableFloatStateOf(700f) }
     var screenW by remember { mutableFloatStateOf(0f) }
     var screenH by remember { mutableFloatStateOf(0f) }
     var tick by remember { mutableIntStateOf(0) }
+    var shake by remember { mutableFloatStateOf(0f) }
+    var flash by remember { mutableFloatStateOf(0f) }
+    var hintVisible by remember { mutableStateOf(false) }
+
     val obstacles = remember { mutableStateListOf<Obstacle>() }
     val coins = remember { mutableStateListOf<Coin>() }
+    val orbs = remember { mutableStateListOf<ShieldOrb>() }
+    val particles = remember { mutableStateListOf<Particle>() }
+    val floatTexts = remember { mutableStateListOf<FloatText>() }
 
-    val playerX = screenW * 0.22f
-    val playerR = screenW / 360f * 15f
+    // ---- Son et vibrations (silencieux si indisponibles) ----
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 70) }.getOrNull() }
+    DisposableEffect(Unit) {
+        onDispose { runCatching { tone?.release() } }
+    }
+
+    fun playTone(type: Int) {
+        runCatching { tone?.startTone(type, 80) }
+    }
+
+    fun haptic(type: Int) {
+        runCatching { view.performHapticFeedback(type) }
+    }
+
+    fun spawnBurst(x: Float, y: Float, color: Color, count: Int) {
+        val u = if (screenW > 0f) screenW / 360f else 2f
+        for (k in 0 until count) {
+            val a = Random.nextFloat() * 6.2832f
+            val s = u * (50f + Random.nextFloat() * 230f)
+            particles.add(
+                Particle(
+                    x = x,
+                    y = y,
+                    vx = cos(a) * s,
+                    vy = sin(a) * s,
+                    life = 0.35f + Random.nextFloat() * 0.35f,
+                    color = if (Random.nextFloat() < 0.7f) color else Color.White,
+                    radius = u * (1.8f + Random.nextFloat() * 2.6f),
+                    gravity = u * 120f
+                )
+            )
+        }
+        while (particles.size > 260) particles.removeAt(0)
+    }
 
     fun resetGame() {
+        val fresh = !prefs.getBoolean("tutorial_seen", false)
+        hintVisible = fresh
+        if (fresh) prefs.edit().putBoolean("tutorial_seen", true).apply()
         playerY = screenH / 2f
         velocity = 0f
         pressed = false
         distance = 0f
         coinScore = 0
-        score = 0
+        combo = 0
+        comboTimer = 0f
+        shieldTime = 0f
+        nextShieldAt = 700f
         obstacles.clear()
         coins.clear()
+        orbs.clear()
+        particles.clear()
+        floatTexts.clear()
+        score = 0
+        newRecord = false
+        shake = 0f
+        flash = 0f
         gameState = GameState.PLAYING
     }
 
     fun endGame() {
         if (gameState != GameState.PLAYING) return
         gameState = GameState.GAME_OVER
-        best = max(best, score)
         pressed = false
+        hintVisible = false
+        val u = if (screenW > 0f) screenW / 360f else 2f
+        shake = u * 26f
+        flash = 0.55f
+        spawnBurst(screenW * 0.22f, playerY, Color(0xFFFF6D00), 22)
+        spawnBurst(screenW * 0.22f, playerY, Color(0xFFFFD600), 12)
+        if (score > best) {
+            best = score
+            newRecord = true
+            prefs.edit().putInt("best", best).apply()
+        }
+        playTone(ToneGenerator.TONE_PROP_NACK)
+        haptic(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    // ---------------- Game loop ----------------
+    fun pauseGame() {
+        if (gameState != GameState.PLAYING) return
+        pressed = false
+        gameState = GameState.PAUSED
+    }
+
+    // Mise en pause automatique quand l'application passe en arrière-plan.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && gameState == GameState.PLAYING) {
+                pressed = false
+                gameState = GameState.PAUSED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Horloge d'animation : rafraîchit l'écran, atténue le tremblement et le flash.
+    LaunchedEffect(Unit) {
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            last = now
+            tick += 1
+            val u = if (screenW > 0f) screenW / 360f else 2f
+            if (shake > 0f) shake = max(0f, shake - u * 70f * dt)
+            if (flash > 0f) flash = max(0f, flash - dt * 2.4f)
+        }
+    }
+
+    // ---- Boucle de jeu ----
     LaunchedEffect(gameState) {
         if (gameState != GameState.PLAYING) return@LaunchedEffect
         var last = withFrameNanos { it }
@@ -129,114 +229,221 @@ fun GameScreen() {
             val now = withFrameNanos { it }
             val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
             last = now
-            tick += 1
-            val u = if (screenW > 0f) screenW / 360f else 2f
             val w = screenW
             val h = screenH
+            if (w <= 0f || h <= 0f) continue
+            val u = w / 360f
+            val r = u * 16f
+            val px = w * 0.22f
 
-            // Difficulty
-            val run = distance / u
-            val speed = u * (150f + min(150f, run * 0.02f))
-            val gravity = u * 1500f
-            val thrust = -u * 2900f
-            val maxFall = u * 900f
-            val maxRise = -u * 780f
+            // Difficulté progressive
+            val runUnits = distance / u
+            val speed = u * (140f + min(135f, runUnits * 0.018f))
+            val gravity = u * 2100f
+            val thrust = -u * 4000f
+            val maxFall = u * 1250f
+            val maxRise = -u * 900f
 
-            // Player physics
+            // Physique du héros
             velocity = if (pressed) max(maxRise, velocity + thrust * dt)
             else min(maxFall, velocity + gravity * dt)
             playerY += velocity * dt
-            if (playerY - playerR < 0f || playerY + playerR > h) {
-                endGame()
-                break
+            distance += speed * dt
+            score = (runUnits * 0.1f).toInt() + coinScore
+
+            // Le héros est borné par le plafond et le sol (seuls les lasers sont mortels).
+            val topLimit = r * 0.9f
+            val bottomLimit = h - r * 0.9f
+            if (playerY < topLimit) {
+                playerY = topLimit
+                if (velocity < 0f) velocity = 0f
+            }
+            if (playerY > bottomLimit) {
+                playerY = bottomLimit
+                if (velocity > 0f) velocity = 0f
             }
 
-            // World advance
-            distance += speed * dt
-            val baseScore = (run * 0.1f).toInt()
-            score = baseScore + coinScore
+            // Minuteries
+            if (comboTimer > 0f) {
+                comboTimer -= dt
+                if (comboTimer <= 0f) combo = 0
+            }
+            if (shieldTime > 0f) shieldTime = max(0f, shieldTime - dt)
 
-            // Move obstacles
+            // Déplacement des obstacles
             var i = obstacles.size - 1
             while (i >= 0) {
                 val o = obstacles[i]
                 o.x -= speed * dt
-                if (o.x + o.width < -u * 30f) obstacles.removeAt(i)
+                if (o.x + o.width < -u * 40f) obstacles.removeAt(i)
                 i -= 1
             }
-
-            // Move coins
+            // Déplacement des pièces
             i = coins.size - 1
             while (i >= 0) {
                 val c = coins[i]
                 c.x -= speed * dt
-                if (c.x < -u * 20f) coins.removeAt(i)
+                if (c.x < -u * 30f) coins.removeAt(i)
+                i -= 1
+            }
+            // Déplacement des orbes
+            i = orbs.size - 1
+            while (i >= 0) {
+                val o = orbs[i]
+                o.x -= speed * dt
+                if (o.x < -u * 30f) orbs.removeAt(i)
+                i -= 1
+            }
+            // Particules
+            i = particles.size - 1
+            while (i >= 0) {
+                val p = particles[i]
+                p.life -= dt
+                if (p.life <= 0f) {
+                    particles.removeAt(i)
+                } else {
+                    p.x += p.vx * dt
+                    p.y += p.vy * dt
+                    p.vy += p.gravity * dt
+                    p.vx *= (1f - 1.5f * dt)
+                }
+                i -= 1
+            }
+            // Textes flottants
+            i = floatTexts.size - 1
+            while (i >= 0) {
+                val ft = floatTexts[i]
+                ft.life -= dt
+                if (ft.life <= 0f) floatTexts.removeAt(i)
+                else {
+                    ft.y -= u * 55f * dt
+                    ft.x -= speed * 0.35f * dt
+                }
                 i -= 1
             }
 
-            // Spawn obstacles (pipes with a gap)
-            val spawnGap = u * (215f - min(60f, run * 0.008f))
-            if (obstacles.isEmpty() || obstacles.last().x < w - spawnGap) {
-                val gapHeight = u * (150f - min(42f, run * 0.01f))
-                val minGapY = h * 0.18f
-                val maxGapY = h * 0.80f - gapHeight
-                val gapY = if (maxGapY > minGapY) minGapY + Random.nextFloat() * (maxGapY - minGapY) else minGapY
-                obstacles.add(
-                    Obstacle(
-                        x = w + u * 30f,
-                        gapY = gapY,
-                        gapHeight = gapHeight,
-                        width = u * 26f
+            // Traînée de flamme quand on maintient
+            if (pressed) {
+                val nozzleX = px - r * 1.15f
+                val nozzleY = playerY + r * 0.55f
+                repeat(2) {
+                    particles.add(
+                        Particle(
+                            x = nozzleX + Random.nextFloat() * u * 4f - u * 2f,
+                            y = nozzleY + Random.nextFloat() * u * 4f - u * 2f,
+                            vx = -u * (70f + Random.nextFloat() * 110f) - speed * 0.35f,
+                            vy = (Random.nextFloat() - 0.5f) * u * 140f + u * 60f,
+                            life = 0.22f + Random.nextFloat() * 0.25f,
+                            color = if (Random.nextFloat() < 0.5f) Color(0xFFFFD600) else Color(0xFFFF6D00),
+                            radius = u * (2.2f + Random.nextFloat() * 2.8f)
+                        )
                     )
-                )
+                }
+                while (particles.size > 260) particles.removeAt(0)
             }
 
-            // Spawn coins
-            if (coins.isEmpty() || coins.last().x < w - u * 190f) {
-                if (Random.nextFloat() < 0.8f) {
-                    coins.add(Coin(x = w + u * 30f, y = h * (0.2f + Random.nextFloat() * 0.55f)))
+            // Apparition des portails laser
+            val spacing = u * (255f - min(55f, runUnits * 0.009f))
+            if (obstacles.isEmpty() || obstacles.last().x < w - spacing) {
+                val gapH = u * (250f - min(58f, runUnits * 0.012f))
+                val minTop = h * 0.13f
+                val maxTop = h * 0.87f - gapH
+                val gapTop = minTop + Random.nextFloat() * max(0f, maxTop - minTop)
+                obstacles.add(Obstacle(w + u * 40f, gapTop, gapH, u * 16f))
+            }
+
+            // Apparition des pièces (rangées ondulées)
+            if (coins.isEmpty() || coins.last().x < w - u * 175f) {
+                if (Random.nextFloat() < 0.82f) {
+                    val n = 3 + Random.nextInt(3)
+                    val baseY = h * (0.2f + Random.nextFloat() * 0.52f)
+                    for (k in 0 until n) {
+                        coins.add(Coin(w + u * 40f + k * u * 32f, baseY + sin(k * 0.9f) * u * 20f))
+                    }
                 }
             }
 
-            // Player bounding box
-            val pLeft = playerX - playerR
-            val pRight = playerX + playerR
-            val pTop = playerY - playerR
-            val pBottom = playerY + playerR
+            // Apparition des orbes de bouclier
+            if (runUnits > nextShieldAt) {
+                orbs.add(ShieldOrb(w + u * 40f, h * (0.25f + Random.nextFloat() * 0.5f)))
+                nextShieldAt += 650f + Random.nextFloat() * 400f
+            }
 
-            // Collision with obstacles
-            var dead = false
-            for (o in obstacles) {
+            // ---- Collisions ----
+            val pLeft = px - r * 0.72f
+            val pRight = px + r * 0.72f
+            val pTop = playerY - r * 0.72f
+            val pBottom = playerY + r * 0.72f
+
+            var hitIndex = -1
+            for (j in obstacles.indices) {
+                val o = obstacles[j]
                 val hitX = pRight > o.x && pLeft < o.x + o.width
-                val inGap = pTop > o.gapY + u * 6f && pBottom < o.gapY + o.gapHeight - u * 6f
+                val inGap = pTop > o.gapTop && pBottom < o.gapTop + o.gapHeight
                 if (hitX && !inGap) {
-                    dead = true
+                    hitIndex = j
                     break
                 }
             }
-            if (dead) {
-                endGame()
-                break
+            if (hitIndex >= 0) {
+                if (shieldTime > 0f) {
+                    val o = obstacles[hitIndex]
+                    spawnBurst(o.x + o.width / 2f, o.gapTop, Color(0xFFFF2D6F), 16)
+                    obstacles.removeAt(hitIndex)
+                    shieldTime = 0f
+                    shake = max(shake, u * 12f)
+                    floatTexts.add(FloatText(o.x + o.width / 2f, o.gapTop, "BOUCLIER !", 0.8f, Color(0xFF4DD0E1)))
+                    playTone(ToneGenerator.TONE_PROP_ACK)
+                    haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                } else {
+                    endGame()
+                    break
+                }
             }
 
-            // Coin collection
-            val pickup = playerR + u * 14f
+            // Pièces ramassées
             i = coins.size - 1
             while (i >= 0) {
                 val c = coins[i]
-                val dx = c.x - playerX
+                val dx = c.x - px
                 val dy = c.y - playerY
-                if (dx * dx + dy * dy < pickup * pickup) {
+                val reach = r + u * 18f
+                if (dx * dx + dy * dy < reach * reach) {
                     coins.removeAt(i)
-                    coinScore += 100
-                    score += 100
+                    combo = min(9, combo + 1)
+                    comboTimer = 2.2f
+                    val gain = 10 * combo
+                    coinScore += gain
+                    score += gain
+                    spawnBurst(c.x, c.y, Color(0xFFFFD54F), 8)
+                    floatTexts.add(FloatText(c.x, c.y, "+$gain", 0.7f, Color(0xFFFFF176)))
+                    playTone(ToneGenerator.TONE_PROP_BEEP2)
+                    haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                }
+                i -= 1
+            }
+
+            // Orbes ramassés
+            i = orbs.size - 1
+            while (i >= 0) {
+                val o = orbs[i]
+                val dx = o.x - px
+                val dy = o.y - playerY
+                val reach = r + u * 20f
+                if (dx * dx + dy * dy < reach * reach) {
+                    orbs.removeAt(i)
+                    shieldTime = 7f
+                    spawnBurst(o.x, o.y, Color(0xFF4DD0E1), 12)
+                    floatTexts.add(FloatText(o.x, o.y, "BOUCLIER", 0.8f, Color(0xFF4DD0E1)))
+                    playTone(ToneGenerator.TONE_PROP_ACK)
+                    haptic(HapticFeedbackConstants.KEYBOARD_TAP)
                 }
                 i -= 1
             }
         }
     }
 
-    // ---------------- Input ----------------
+    // ---- Rendu + interface ----
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -250,36 +457,53 @@ fun GameScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(gameState) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        pressed = true
-                        waitForUpOrCancellation()
-                        pressed = false
+                    if (gameState == GameState.PLAYING) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            pressed = true
+                            hintVisible = false
+                            waitForUpOrCancellation()
+                            pressed = false
+                        }
                     }
                 }
         ) {
-            // Read state so the canvas redraws every frame.
             val t = tick
             val u = size.width / 360f
             val w = size.width
             val h = size.height
-            val p = pressed
-            drawWorld(w, h, distance, u, t)
-            for (o in obstacles) drawObstacle(o, w, h, u)
-            for (c in coins) drawCoin(c, w, u, t)
-            drawPlayer(playerX, playerY, playerR, p, t, u)
+            val scroll = if (gameState == GameState.PLAYING || gameState == GameState.PAUSED) distance else t * 0.9f
+            val sx = if (shake > 0f) sin(t * 1.9f) * shake else 0f
+            val sy = if (shake > 0f) cos(t * 2.7f) * shake else 0f
+
+            translate(sx, sy) {
+                drawSky(w, h, t, scroll, u)
+                drawCity(w, h, scroll, u)
+                drawGround(w, h, scroll, u)
+                for (o in obstacles) drawObstacle(o, w, h, u, t)
+                for (c in coins) drawCoin(c, u, t)
+                for (o in orbs) drawShieldOrb(o, u, t)
+                drawParticles(particles)
+                drawPlayer(w * 0.22f, playerY, u * 16f, pressed, shieldTime, t, u)
+                drawFloatTexts(floatTexts, u)
+            }
+
+            if (flash > 0f) {
+                drawRect(Color.White.copy(alpha = flash * 0.45f), Offset.Zero, size)
+            }
+            if (gameState == GameState.PAUSED) {
+                drawRect(Color(0x9905020F), Offset.Zero, size)
+            }
         }
 
-        // ---------------- HUD & overlays ----------------
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .padding(start = 14.dp, top = 18.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
+        // HUD
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xB305020F), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
                     Text(
                         text = "SCORE  $score",
                         color = Color.White,
@@ -288,319 +512,239 @@ fun GameScreen() {
                     )
                     Text(
                         text = "BEST  $best",
-                        color = Color.White.copy(alpha = 0.75f),
-                        fontSize = 12.sp
+                        color = Color(0xFFB9A7FF),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            when (gameState) {
-                GameState.MENU -> CenterOverlay {
-                    Text(
-                        text = "JETPACK\nRUNNER",
-                        color = Color(0xFFBB86FC),
-                        fontSize = 42.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 44.sp
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Maintiens l'écran pour voler\nRelâche pour tomber\nÉvite les tuyaux, ramasse les pièces",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 22.sp
-                    )
-                    Spacer(modifier = Modifier.height(22.dp))
-                    Button(
-                        onClick = { resetGame() },
+                Spacer(Modifier.weight(1f))
+                if (gameState == GameState.PLAYING || gameState == GameState.PAUSED) {
+                    Box(
                         modifier = Modifier
-                            .height(52.dp)
-                            .width(220.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+                            .background(Color(0xB305020F), RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (gameState == GameState.PLAYING) pauseGame()
+                                else if (gameState == GameState.PAUSED) gameState = GameState.PLAYING
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(text = "JOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            text = if (gameState == GameState.PLAYING) "II" else "▶",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
-
-                GameState.GAME_OVER -> CenterOverlay {
-                    Text(
-                        text = "GAME OVER",
-                        color = Color(0xFFFF6B6B),
-                        fontSize = 40.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Score : $score",
-                        color = Color.White,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Meilleur : $best",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 16.sp
-                    )
-                    Spacer(modifier = Modifier.height(22.dp))
-                    Button(
-                        onClick = { resetGame() },
-                        modifier = Modifier
-                            .height(52.dp)
-                            .width(220.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
-                    ) {
-                        Text(text = "REJOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-
-                GameState.PLAYING -> { /* nothing */ }
             }
+
+            if (combo >= 2 && gameState == GameState.PLAYING) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "COMBO x$combo",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .background(Color(0xB305020F), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+            if (shieldTime > 0f && gameState == GameState.PLAYING) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "BOUCLIER ${shieldTime.toInt() + 1}s",
+                    color = Color(0xFF4DD0E1),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(Color(0xB305020F), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // Aide au premier lancement
+        if (hintVisible && gameState == GameState.PLAYING) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                Text(
+                    text = "Maintiens l'écran pour voler\nRelâche pour tomber",
+                    color = Color(0xFFE2D9FF),
+                    fontSize = 16.sp,
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .padding(bottom = 24.dp)
+                        .background(Color(0xCC0B0524), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        when (gameState) {
+            GameState.MENU -> MenuOverlay(best = best, onStart = { resetGame() })
+            GameState.PAUSED -> PauseOverlay(
+                onResume = { gameState = GameState.PLAYING },
+                onRestart = { resetGame() }
+            )
+            GameState.GAME_OVER -> GameOverOverlay(
+                score = score,
+                best = best,
+                newRecord = newRecord,
+                onRetry = { resetGame() },
+                onMenu = { gameState = GameState.MENU }
+            )
+            GameState.PLAYING -> Unit
         }
     }
 }
 
 @Composable
-private fun CenterOverlay(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun OverlayScrim(content: @Composable ColumnScope.() -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xB305020F)),
+        contentAlignment = Alignment.Center
+    ) {
         Column(
             modifier = Modifier
-                .padding(24.dp)
-                .background(Color(0xE60B1320), RoundedCornerShape(22.dp))
-                .padding(horizontal = 26.dp, vertical = 30.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(22.dp)
+                .background(Color(0xE60B0524), RoundedCornerShape(26.dp))
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun MenuOverlay(best: Int, onStart: () -> Unit) {
+    OverlayScrim {
+        Text(
+            text = "JETPACK",
+            color = Color(0xFF4DD0E1),
+            fontSize = 44.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 4.sp
+        )
+        Text(
+            text = "RUNNER",
+            color = Color(0xFFFF4FD8),
+            fontSize = 44.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 8.sp
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "NEON CITY",
+            color = Color(0xFFB9A7FF),
+            fontSize = 13.sp,
+            letterSpacing = 6.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Maintiens l'écran pour voler\nRelâche pour tomber\nÉvite les lasers, ramasse les pièces",
+            color = Color(0xFFE2D9FF),
+            fontSize = 15.sp,
+            textAlign = TextAlign.Center,
+            lineHeight = 23.sp
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "MEILLEUR SCORE : $best",
+            color = Color(0xFFFFD54F),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(22.dp))
+        Button(
+            onClick = onStart,
+            modifier = Modifier
+                .height(54.dp)
+                .width(230.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
         ) {
-            content()
+            Text(text = "JOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Attrape les orbes cyan pour un bouclier.\nLes pièces enchaînées montent ton combo.",
+            color = Color(0xFF9E8DE0),
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit) {
+    OverlayScrim {
+        Text(text = "PAUSE", color = Color(0xFF4DD0E1), fontSize = 42.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.height(4.dp))
+        Text(text = "Le héros t'attend…", color = Color(0xFFB9A7FF), fontSize = 14.sp)
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = onResume,
+            modifier = Modifier
+                .height(52.dp)
+                .width(230.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+        ) {
+            Text(text = "REPRENDRE", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Spacer(Modifier.height(10.dp))
+        TextButton(onClick = onRestart) {
+            Text(text = "RECOMMENCER", color = Color(0xFFB9A7FF), fontSize = 15.sp)
         }
     }
 }
 
-// ---------------- Drawing ----------------
-
-private fun DrawScope.drawWorld(w: Float, h: Float, dist: Float, u: Float, t: Int) {
-    // Sky bands
-    drawRect(color = Color(0xFF0B1A2A), topLeft = Offset.Zero, size = Size(w, h))
-    drawRect(color = Color(0xFF10263B), topLeft = Offset(0f, h * 0.32f), size = Size(w, h * 0.68f))
-    drawRect(color = Color(0xFF17324A), topLeft = Offset(0f, h * 0.58f), size = Size(w, h * 0.42f))
-
-    // Stars (slow parallax)
-    val starShift = (dist * 0.05f) % w
-    for (i in 0 until 46) {
-        val sx = ((i * 97f + 31f - starShift) % w + w) % w
-        val sy = ((i * 61f + 17f) % (h * 0.58f)) + u * 5f
-        val twinkle = 0.35f + 0.45f * ((sin(i * 1.7f + t * 0.06f) + 1f) / 2f)
-        val r = if (i % 5 == 0) u * 1.8f else u * 1.0f
-        drawCircle(color = Color.White.copy(alpha = twinkle), radius = r, center = Offset(sx, sy))
-    }
-
-    // Moon
-    drawCircle(color = Color(0xFFFFF3C4).copy(alpha = 0.9f), radius = u * 20f, center = Offset(w * 0.82f, h * 0.16f))
-    drawCircle(color = Color(0xFF10263B), radius = u * 17f, center = Offset(w * 0.82f + u * 7f, h * 0.16f - u * 4f))
-
-    // Distant hills (parallax 0.15)
-    hillLayer(w, h, dist, 0.15f, base = h * 0.70f, amp = u * 26f, period = u * 90f, color = Color(0xFF16324A))
-    // Mid hills (parallax 0.35)
-    hillLayer(w, h, dist, 0.35f, base = h * 0.80f, amp = u * 20f, period = u * 64f, color = Color(0xFF214A63))
-    // Near hills (parallax 0.6)
-    hillLayer(w, h, dist, 0.60f, base = h * 0.885f, amp = u * 14f, period = u * 46f, color = Color(0xFF2D6076))
-
-    // Ground
-    val groundTop = h * 0.925f
-    drawRect(color = Color(0xFF0A1420), topLeft = Offset(0f, groundTop), size = Size(w, h - groundTop))
-    drawRect(color = Color(0xFF3D7A8C), topLeft = Offset(0f, groundTop), size = Size(w, u * 3f))
-    val dash = u * 46f
-    val off = dist % dash
-    var x = -off
-    while (x < w) {
-        drawRect(
-            color = Color(0xFF4FA3B8).copy(alpha = 0.8f),
-            topLeft = Offset(x, groundTop + u * 10f),
-            size = Size(u * 22f, u * 3f)
-        )
-        x += dash
-    }
-
-    // Ground glow line
-    drawRect(
-        color = Color(0xFF7FD8E8).copy(alpha = 0.55f),
-        topLeft = Offset(0f, groundTop - u * 1.5f),
-        size = Size(w, u * 1.5f)
-    )
-}
-
-private fun DrawScope.hillLayer(
-    w: Float,
-    h: Float,
-    dist: Float,
-    factor: Float,
-    base: Float,
-    amp: Float,
-    period: Float,
-    color: Color
+@Composable
+private fun GameOverOverlay(
+    score: Int,
+    best: Int,
+    newRecord: Boolean,
+    onRetry: () -> Unit,
+    onMenu: () -> Unit
 ) {
-    val offset = dist * factor
-    val path = Path()
-    path.moveTo(0f, h)
-    val step = w / 70f
-    var x = 0f
-    while (x <= w + step) {
-        val y = base + amp * sin((x + offset) / period * 2f * Math.PI.toFloat())
-        path.lineTo(x, y)
-        x += step
-    }
-    path.lineTo(w, h)
-    path.close()
-    drawPath(path, color)
-}
-
-private fun DrawScope.drawObstacle(o: Obstacle, w: Float, h: Float, u: Float) {
-    val body = Color(0xFF2E9B4F)
-    val edge = Color(0xFF1B5E20)
-    val light = Color(0xFF66D17A)
-    val capH = u * 15f
-    val capExtra = u * 5f
-
-    // Top pipe
-    val topH = max(0f, o.gapY)
-    drawRect(body, Offset(o.x, 0f), Size(o.width, topH))
-    drawRect(light, Offset(o.x + u * 5f, 0f), Size(u * 4f, topH))
-    // Bottom pipe
-    val botTop = o.gapY + o.gapHeight
-    val botH = max(0f, h - botTop)
-    drawRect(body, Offset(o.x, botTop), Size(o.width, botH))
-    drawRect(light, Offset(o.x + u * 5f, botTop), Size(u * 4f, botH))
-
-    // Caps
-    drawRoundRect(
-        color = edge,
-        topLeft = Offset(o.x - capExtra, topH - capH),
-        size = Size(o.width + capExtra * 2f, capH),
-        cornerRadius = CornerRadius(u * 3f, u * 3f)
-    )
-    drawRoundRect(
-        color = edge,
-        topLeft = Offset(o.x - capExtra, botTop),
-        size = Size(o.width + capExtra * 2f, capH),
-        cornerRadius = CornerRadius(u * 3f, u * 3f)
-    )
-
-    // Warning stripes on the gap edges
-    drawRect(
-        color = Color(0xFFFFD54F).copy(alpha = 0.9f),
-        topLeft = Offset(o.x, topH - capH * 0.35f),
-        size = Size(o.width, u * 2.4f)
-    )
-    drawRect(
-        color = Color(0xFFFFD54F).copy(alpha = 0.9f),
-        topLeft = Offset(o.x, botTop + capH * 0.35f),
-        size = Size(o.width, u * 2.4f)
-    )
-}
-
-private fun DrawScope.drawCoin(c: Coin, w: Float, u: Float, t: Int) {
-    val pulse = 0.85f + 0.15f * sin(t * 0.12f + c.x * 0.03f)
-    val r = u * 9f * pulse
-    drawCircle(color = Color(0xFFFFD700).copy(alpha = 0.22f), radius = r * 1.9f, center = Offset(c.x, c.y))
-    drawCircle(color = Color(0xFFFFC107), radius = r, center = Offset(c.x, c.y))
-    drawCircle(color = Color(0xFFFFF176), radius = r * 0.62f, center = Offset(c.x, c.y))
-    drawRect(
-        color = Color(0xFFB8860B),
-        topLeft = Offset(c.x - u * 1.6f, c.y - r * 0.5f),
-        size = Size(u * 3.2f, r)
-    )
-}
-
-private fun DrawScope.drawPlayer(px: Float, py: Float, r: Float, pressed: Boolean, t: Int, u: Float) {
-    // Jetpack flame when holding
-    if (pressed) {
-        val flick = 0.65f + 0.35f * sin(t * 0.9f)
-        val fp = Path()
-        fp.moveTo(px - r * 0.72f, py + r * 0.15f)
-        fp.lineTo(px - r * 1.55f - r * flick, py + r * 0.85f)
-        fp.lineTo(px - r * 0.72f, py + r * 1.5f)
-        fp.close()
-        drawPath(fp, Color(0xFFFF6D00))
-        val fp2 = Path()
-        fp2.moveTo(px - r * 0.82f, py + r * 0.45f)
-        fp2.lineTo(px - r * 1.25f - r * flick * 0.5f, py + r * 0.85f)
-        fp2.lineTo(px - r * 0.82f, py + r * 1.2f)
-        fp2.close()
-        drawPath(fp2, Color(0xFFFFD600))
-    }
-
-    // Jetpack pack
-    drawRoundRect(
-        color = Color(0xFF546E7A),
-        topLeft = Offset(px - r * 0.98f, py - r * 0.72f),
-        size = Size(r * 0.62f, r * 1.44f),
-        cornerRadius = CornerRadius(r * 0.22f, r * 0.22f)
-    )
-    drawRoundRect(
-        color = Color(0xFF90A4AE),
-        topLeft = Offset(px - r * 0.92f, py - r * 0.5f),
-        size = Size(r * 0.34f, r * 0.34f),
-        cornerRadius = CornerRadius(r * 0.1f, r * 0.1f)
-    )
-
-    // Body
-    drawCircle(color = Color(0xFF42A5F5), radius = r, center = Offset(px, py))
-
-    // Helmet dome
-    drawArc(
-        color = Color(0xFF1E88E5),
-        startAngle = 180f,
-        sweepAngle = 180f,
-        useCenter = true,
-        topLeft = Offset(px - r * 0.92f, py - r * 0.95f),
-        size = Size(r * 1.84f, r * 1.5f)
-    )
-
-    // Goggles
-    drawRoundRect(
-        color = Color(0xFF0D47A1),
-        topLeft = Offset(px - r * 0.62f, py - r * 0.30f),
-        size = Size(r * 1.24f, r * 0.56f),
-        cornerRadius = CornerRadius(r * 0.28f, r * 0.28f)
-    )
-    drawCircle(color = Color.White, radius = r * 0.21f, center = Offset(px - r * 0.28f, py - r * 0.03f))
-    drawCircle(color = Color.White, radius = r * 0.21f, center = Offset(px + r * 0.28f, py - r * 0.03f))
-    drawCircle(
-        color = Color(0xFF0D47A1),
-        radius = r * 0.1f,
-        center = Offset(px - r * 0.28f + r * 0.07f, py - r * 0.03f)
-    )
-    drawCircle(
-        color = Color(0xFF0D47A1),
-        radius = r * 0.1f,
-        center = Offset(px + r * 0.28f + r * 0.07f, py - r * 0.03f)
-    )
-
-    // Mouth: smile when flying, small "o" when falling
-    if (pressed) {
-        drawArc(
-            color = Color(0xFF0D47A1),
-            startAngle = 20f,
-            sweepAngle = 140f,
-            useCenter = false,
-            topLeft = Offset(px - r * 0.3f, py + r * 0.1f),
-            size = Size(r * 0.6f, r * 0.4f),
-            style = Stroke(width = r * 0.1f)
+    OverlayScrim {
+        Text(
+            text = "GAME OVER",
+            color = Color(0xFFFF6B6B),
+            fontSize = 40.sp,
+            fontWeight = FontWeight.Black
         )
-    } else {
-        drawCircle(
-            color = Color(0xFF0D47A1),
-            radius = r * 0.14f,
-            center = Offset(px, py + r * 0.42f)
-        )
+        if (newRecord) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "★ NOUVEAU RECORD ★",
+                color = Color(0xFFFFD54F),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(text = "Score : $score", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(text = "Meilleur : $best", color = Color(0xFFB9A7FF), fontSize = 16.sp)
+        Spacer(Modifier.height(22.dp))
+        Button(
+            onClick = onRetry,
+            modifier = Modifier
+                .height(54.dp)
+                .width(230.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+        ) {
+            Text(text = "REJOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Spacer(Modifier.height(6.dp))
+        TextButton(onClick = onMenu) {
+            Text(text = "MENU", color = Color(0xFFB9A7FF), fontSize = 15.sp)
+        }
     }
-
-    // Scarf / exhaust accent
-    drawLine(
-        color = Color(0xFFFF7043),
-        start = Offset(px - r * 0.9f, py + r * 0.1f),
-        end = Offset(px - r * 1.5f - r * 0.25f * sin(t * 0.5f), py + r * 0.35f),
-        strokeWidth = r * 0.16f
-    )
 }

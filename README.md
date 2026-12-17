@@ -1,50 +1,44 @@
-# Jetpack Runner
+# Jetpack Runner — Neon City
 
-Jeu endless runner style Jetpack Joyride construit entièrement avec Jetpack Compose Canvas.
+Jeu **endless runner** (style Jetpack Joyride) pour Android, entièrement dessiné avec **Jetpack Compose Canvas** — aucune image externe, aucun moteur tiers.
 
 ## Gameplay
 
-- **Contrôle** : Maintenez n'importe où sur l'écran pour activer le jetpack et monter. Relâchez pour laisser la gravité vous faire descendre.
-- **Joueur** : Reste près du côté gauche, avance automatiquement.
-- **Obstacles** : Tuyaux qui défilent de droite à gauche. La vitesse augmente progressivement.
-- **Pièces d'or** : Donnent 100 points bonus quand collectées.
-- **Score** : Augmente avec la distance parcourue et les pièces collectées.
-- **Collision** : Toucher un obstacle ou les bords de l'écran termine la partie.
+- **Contrôle** : maintiens l'écran pour voler avec le jetpack, relâche pour retomber.
+- **Le héros** est borné par le plafond et le sol ; seuls les **portails laser** sont mortels.
+- **Pièces** : rangées ondulées à attraper ; chaque pièce enchaînée monte le **combo** (×2 … ×9) et rapporte 10 × combo points.
+- **Orbe de bouclier** (cyan) : absorbe un impact laser.
+- **Difficulté progressive** : la vitesse augmente, les portails se rapprochent et leur passage se réduit.
+- **Score** : distance × 0,1 + points des pièces. Le **meilleur score** est conservé (SharedPreferences).
+- **Écrans** : menu, jeu, pause (bouton II ou mise en pause automatique en arrière-plan), game over, rejouer / menu.
+- **Feel** : flamme animée + traînée de particules, explosions, tremblement d'écran, flash, vibrations, sons courts (ToneGenerator, silencieux si indisponible), aide au premier lancement.
 
-## Structure
+## Direction artistique — Neon City
 
-- `settings.gradle.kts` — paramètres et modules du projet racine.
-- `build.gradle.kts` — build racine (plugins Android et Kotlin).
-- `app/build.gradle.kts` — module application (Compose, dépendances).
-- `app/src/main/AndroidManifest.xml` — manifeste Android.
-- `app/src/main/java/com/example/jetpackrunner/MainActivity.kt` — jeu complet (Canvas, game loop, physique, collision).
-- `app/src/main/java/com/example/jetpackrunner/ui/theme/Theme.kt` — thème Material 3 (clair / sombre).
-- `app/src/main/res/values/strings.xml` — nom de l'application.
-- `app/src/main/res/values/themes.xml` — thème Android.
-- `app/src/main/res/drawable/ic_launcher.xml` — icône vectorielle.
-- `app/src/main/res/drawable/ic_launcher_round.xml` — icône vectorielle ronde.
-- `gradle.properties` — configuration AndroidX.
-- `README.md` — ce fichier.
+Ciel nocturne en dégradé, étoiles scintillantes, lune, deux rangées d'immeubles en parallaxe avec fenêtres allumées et arêtes néon cyan/magenta, sol à grille de perspective et marquages défilants, portails laser magenta avec halo et émetteurs, pièces dorées pulsantes, héros bleu (casque, lunettes, antenne, écharpe) avec réacteur et flamme.
 
-## Prérequis
+## Structure du code
 
-- Android Studio (Giraffe ou plus récent recommandé)
-- JDK 17
-- SDK Android 34 (compileSdk 34, minSdk 24)
+| Fichier | Rôle |
+|---|---|
+| `MainActivity.kt` | activité, état du jeu, boucle `withFrameNanos`, physique, collisions, entrées, HUD, menus |
+| `GameModel.kt` | types (`GameState`, `Obstacle`, `Coin`, `ShieldOrb`, `Particle`, `FloatText`) |
+| `GameRender.kt` | fonctions de dessin Canvas (ciel, ville, sol, portails, pièces, héros, particules, textes) |
+| `ui/theme/Theme.kt` | thème Material 3 |
+| `res/drawable/ic_launcher*.xml` | icône vectorielle du héros |
 
-## Utilisation
+## Compiler
 
-Ouvrez le dossier `jetpack-runner` dans Android Studio, puis lancez l'application sur un émulateur ou un appareil physique.
+Prérequis : JDK 17, Android SDK platform 34 + build-tools 34.0.0.
 
-Ce projet n'est pas compilé ici : il contient uniquement les fichiers sources.
+```bash
+./gradlew :app:assembleDebug
+# APK : app/build/outputs/apk/debug/app-debug.apk
+```
 
-## Détails techniques
+La configuration de signature `debug` pointe sur `debug.keystore` (clé de debug locale, mot de passe `android`) afin que le build fonctionne sans écrire dans `~/.android`.
 
-Le jeu utilise :
-- **Canvas Compose** pour le rendu 2D (background parallax, joueur, obstacles, pièces)
-- **InfiniteTransition** pour les animations continues (flammes du jetpack, pulsation des pièces, scrolling)
-- **Game loop** via `LaunchedEffect` à ~60 FPS
-- **Physique simple** : gravité + force jetpack constante
-- **Détection de collision** : rectangles pour obstacles, distance circulaire pour pièces
-- **États de jeu** : MENU → PLAYING → GAME_OVER → RETRY
-- **Difficulté progressive** : vitesse, gravité et force du jetpack augmentent avec la distance
+## Notes
+
+- `minSdk 24`, `targetSdk 34`, Kotlin 1.9.20, Compose BOM implicite (ui/material3 1.6.0 / 1.2.0), AGP 8.2.0.
+- Tout le rendu est vectoriel — aucun asset binaire.
