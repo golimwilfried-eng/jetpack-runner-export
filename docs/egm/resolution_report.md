@@ -83,12 +83,29 @@ Tous les Nits sans ligne ci-dessus sont traités dans la révision (table unique
 * **21 tests JUnit, 0 échec, 0 erreur** (`app/build/test-results/testDebugUnitTest/TEST-com.example.jetpackrunner.GameRulesTest.xml`).
 * APK : `app/build/outputs/apk/debug/app-debug.apk`, 8 748 560 octets, `versionCode=2`, `versionName=1.2.0`.
 
+## Vérifications sur le téléphone (18/12/2026, ~06:00–06:30)
+
+* **Installation réussie** de la version 1.2.0 (versionCode 2) : d'abord un conflit de signature
+  (un petit paquet de 21 Ko, signé par une autre clé, avait remplacé l'appli le 17/12 à 21:44) →
+  désinstallation puis installation. Mise à jour du build 06:24 par-dessus, sans perte des
+  préférences (BEST 57 conservé).
+* **Écrans relevés par `uiautomator`** : MENU (titre, MEILLEUR SCORE 57, JOUER, SON : OUI,
+  VIBRATIONS : OUI) ; PLAYING (SCORE qui monte, bouton décrit « Pause ») ; PAUSE (score conservé,
+  REPRENDRE / RECOMMENCER / MENU, puces) ; GAME OVER (score 57, ★ NOUVEAU RECORD ★, REJOUER, MENU).
+* **Essais** : SON → NON persiste après arrêt forcé puis relance ; JOUER démarre la partie ;
+  maintenir fait monter le héros (capture : pixels bleus du héros à y ≈ 68–86 px, plafond) ;
+  Pause → PAUSE ; REPRENDRE → la partie repart au score conservé ; **Retour depuis PLAYING → PAUSE** ;
+  **Retour depuis PAUSE → MENU** ; REJOUER relance ; MENU revient au menu ; BEST 57 persiste après
+  arrêt forcé.
+* **Non vérifié** : bouclier, combo (pas de relevé reproductible) ; vibration coupée ; écran allumé.
+* **Aléa ADB confirmé** : un même appui `input tap` sur un bouton Compose est parfois ignoré
+  (REJOUER a échoué 4 fois puis réussi) → protocole Q1.
+
 ## Non vérifié / limites de la passe
 
-* Installation et essais d'écran de la v1.2.0 sur le téléphone : **non aboutis** (le téléphone s'est
-  déconnecté d'ADB à 22 h 07 pendant le flux d'installation MIUI ; les essais précédents avaient été
-  interrompus par des appels entrants). Voir le rapport final.
-* Pas de re-revue Goldfish de la v3.1 (le protocole prévoit une re-audit au plus) : les corrections
-  sont vérifiées par les tests et la lecture du document, pas par un nouveau reviewer à contexte neuf.
+* Bouclier, combo, bandeau de bouclier : non observés de façon reproductible sur le téléphone
+  (couverts seulement par les tests de règles pour le combo).
+* Pas de re-revue Goldfish de la v3.1 : les corrections sont vérifiées par les tests et la lecture
+  du document, pas par un nouveau reviewer à contexte neuf.
 * Pas d'étape 8 (Intermediate Zoom Out) ni 9 (Implementation Readiness) exécutée formellement ; le
   reviewer design a couvert une partie de la readiness.

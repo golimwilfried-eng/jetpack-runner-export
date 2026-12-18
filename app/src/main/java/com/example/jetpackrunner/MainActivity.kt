@@ -538,23 +538,25 @@ fun GameScreen() {
         // HUD
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .background(Color(0xB305020F), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = "SCORE  $score",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "BEST  $best",
-                        color = Color(0xFFB9A7FF),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                if (gameState != GameState.MENU) {
+                    Column(
+                        modifier = Modifier
+                            .background(Color(0xB305020F), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "SCORE  $score",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "BEST  $best",
+                            color = Color(0xFFB9A7FF),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 if (gameState == GameState.PLAYING || gameState == GameState.PAUSED) {

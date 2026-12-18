@@ -31,6 +31,8 @@
   (`runCatching`).
 - `versionCode = 2`, `versionName = "1.2.0"`.
 - README réécrit (tuyaux → portails laser ; 100 points → 10 × combo ; bords → seuls les lasers tuent…).
+- HUD : le bandeau SCORE / BEST est masqué sur l'écran MENU (le score de la dernière partie ne reste
+  plus affiché en haut à gauche ; le menu affiche déjà « MEILLEUR SCORE »).
 
 ### Corrigé
 
