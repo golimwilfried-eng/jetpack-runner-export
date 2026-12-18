@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             JetpackRunnerTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF05020F)) {
+                Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF1F5670)) {
                     GameScreen()
                 }
             }
@@ -565,8 +565,7 @@ fun GameScreen() {
             val power = if (pressed) GameRules.thrustFactor(pressPressure) else 1f
 
             translate(sx, sy) {
-                drawSky(w, h, t, scroll, u)
-                drawCity(w, h, scroll, u)
+                drawLabWall(w, h, t, scroll, u)
                 drawGround(w, h, scroll, u)
                 for (o in obstacles) drawObstacle(o, w, h, u, t)
                 for (c in coins) drawCoin(c, u, t)
@@ -633,7 +632,7 @@ fun GameScreen() {
                 if (gameState != GameState.MENU) {
                     Column(
                         modifier = Modifier
-                            .background(Color(0xB305020F), RoundedCornerShape(14.dp))
+                            .background(Color(0xB30A1E2A), RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -644,7 +643,7 @@ fun GameScreen() {
                         )
                         Text(
                             text = "BEST  $best",
-                            color = Color(0xFFB9A7FF),
+                            color = Color(0xFFB9E4F2),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -655,7 +654,7 @@ fun GameScreen() {
                     Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .background(Color(0xB305020F), RoundedCornerShape(14.dp))
+                            .background(Color(0xB30A1E2A), RoundedCornerShape(14.dp))
                             .semantics {
                                 contentDescription =
                                     if (gameState == GameState.PLAYING) "Pause" else "Reprendre"
@@ -685,7 +684,7 @@ fun GameScreen() {
                     fontSize = 16.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
-                        .background(Color(0xB305020F), RoundedCornerShape(12.dp))
+                        .background(Color(0xB30A1E2A), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
@@ -697,7 +696,7 @@ fun GameScreen() {
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .background(Color(0xB305020F), RoundedCornerShape(12.dp))
+                        .background(Color(0xB30A1E2A), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
@@ -708,7 +707,7 @@ fun GameScreen() {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Text(
                     text = "Maintiens l'écran pour voler\nRelâche pour tomber",
-                    color = Color(0xFFE2D9FF),
+                    color = Color(0xFFE6F4F8),
                     fontSize = 16.sp,
                     textAlign = TextAlign.Center,
                     fontWeight = FontWeight.Medium,
@@ -775,13 +774,13 @@ private fun OverlayScrim(content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB305020F)),
+            .background(Color(0xB30A1E2A)),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .padding(22.dp)
-                .background(Color(0xE60B0524), RoundedCornerShape(26.dp))
+                .background(Color(0xE6122E3D), RoundedCornerShape(26.dp))
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             content = content
@@ -802,30 +801,30 @@ private fun MenuOverlay(
     OverlayScrim {
         Text(
             text = "JETPACK",
-            color = Color(0xFF4DD0E1),
+            color = Color(0xFFFFD54F),
             fontSize = 44.sp,
             fontWeight = FontWeight.Black,
             letterSpacing = 4.sp
         )
         Text(
             text = "RUNNER",
-            color = Color(0xFFFF4FD8),
+            color = Color.White,
             fontSize = 44.sp,
             fontWeight = FontWeight.Black,
             letterSpacing = 8.sp
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "NEON CITY",
-            color = Color(0xFFB9A7FF),
+            text = "LABORATOIRE",
+            color = Color(0xFFFFE082),
             fontSize = 13.sp,
             letterSpacing = 6.sp,
             fontWeight = FontWeight.Medium
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "Maintiens l'écran pour voler\nRelâche pour tomber\nÉvite les lasers, ramasse les pièces",
-            color = Color(0xFFE2D9FF),
+            text = "Maintiens l'écran pour voler\nRelâche pour tomber\nÉvite les zappeurs, ramasse les pièces",
+            color = Color(0xFFE6F4F8),
             fontSize = 15.sp,
             textAlign = TextAlign.Center,
             lineHeight = 23.sp
@@ -844,9 +843,9 @@ private fun MenuOverlay(
                 .height(54.dp)
                 .width(230.dp),
             shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
         ) {
-            Text(text = "JOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text = "JOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2A1A00))
         }
         Spacer(Modifier.height(10.dp))
         SettingsRow(soundOn, hapticsOn, onToggleSound, onToggleHaptics)
@@ -854,7 +853,7 @@ private fun MenuOverlay(
         TextButton(onClick = onWorkshop) {
             Text(
                 text = "ÉQUIPEMENT & MON PNG",
-                color = Color(0xFF4DD0E1),
+                color = Color(0xFF8FE3F5),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -862,7 +861,7 @@ private fun MenuOverlay(
         Spacer(Modifier.height(8.dp))
         Text(
             text = "Attrape les orbes cyan pour un bouclier.\nLes pièces enchaînées montent ton combo.",
-            color = Color(0xFF9E8DE0),
+            color = Color(0xFFA9C7D6),
             fontSize = 11.sp,
             textAlign = TextAlign.Center
         )
@@ -896,7 +895,7 @@ private fun WorkshopOverlay(
         )
         Text(
             text = "Ton PNG + tes équipements",
-            color = Color(0xFFB9A7FF),
+            color = Color(0xFFB9E4F2),
             fontSize = 13.sp
         )
         Spacer(Modifier.height(10.dp))
@@ -927,13 +926,13 @@ private fun WorkshopOverlay(
                 onClick = onPickImage,
                 modifier = Modifier.height(48.dp),
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
             ) {
                 Text(
                     text = if (avatar == null) "CHOISIR UN PNG" else "CHANGER DE PNG",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = Color(0xFF2A1A00)
                 )
             }
             if (avatar != null) {
@@ -959,12 +958,12 @@ private fun WorkshopOverlay(
         Spacer(Modifier.height(4.dp))
         Text(
             text = "Le PNG choisi est copié dans l'application.\nLes équipements s'ajoutent autour de ton image.",
-            color = Color(0xFF9E8DE0),
+            color = Color(0xFFA9C7D6),
             fontSize = 10.sp,
             textAlign = TextAlign.Center
         )
         TextButton(onClick = onBack) {
-            Text(text = "RETOUR", color = Color(0xFFB9A7FF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(text = "RETOUR", color = Color(0xFFB9E4F2), fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -982,7 +981,7 @@ private fun PauseOverlay(
     OverlayScrim {
         Text(text = "PAUSE", color = Color(0xFF4DD0E1), fontSize = 42.sp, fontWeight = FontWeight.Black)
         Spacer(Modifier.height(4.dp))
-        Text(text = "Le héros t'attend…", color = Color(0xFFB9A7FF), fontSize = 14.sp)
+        Text(text = "Le héros t'attend…", color = Color(0xFFB9E4F2), fontSize = 14.sp)
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = onResume,
@@ -990,16 +989,16 @@ private fun PauseOverlay(
                 .height(52.dp)
                 .width(230.dp),
             shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
         ) {
-            Text(text = "REPRENDRE", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text = "REPRENDRE", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2A1A00))
         }
         Spacer(Modifier.height(10.dp))
         TextButton(onClick = onRestart) {
-            Text(text = "RECOMMENCER", color = Color(0xFFB9A7FF), fontSize = 15.sp)
+            Text(text = "RECOMMENCER", color = Color(0xFFB9E4F2), fontSize = 15.sp)
         }
         TextButton(onClick = onMenu) {
-            Text(text = "MENU", color = Color(0xFFB9A7FF), fontSize = 15.sp)
+            Text(text = "MENU", color = Color(0xFFB9E4F2), fontSize = 15.sp)
         }
         Spacer(Modifier.height(6.dp))
         SettingsRow(soundOn, hapticsOn, onToggleSound, onToggleHaptics)
@@ -1065,7 +1064,7 @@ private fun GameOverOverlay(
         }
         Spacer(Modifier.height(10.dp))
         Text(text = "Score : $score", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Text(text = "Meilleur : $best", color = Color(0xFFB9A7FF), fontSize = 16.sp)
+        Text(text = "Meilleur : $best", color = Color(0xFFB9E4F2), fontSize = 16.sp)
         Spacer(Modifier.height(22.dp))
         Button(
             onClick = onRetry,
@@ -1073,13 +1072,13 @@ private fun GameOverOverlay(
                 .height(54.dp)
                 .width(230.dp),
             shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
         ) {
-            Text(text = "REJOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(text = "REJOUER", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2A1A00))
         }
         Spacer(Modifier.height(6.dp))
         TextButton(onClick = onMenu) {
-            Text(text = "MENU", color = Color(0xFFB9A7FF), fontSize = 15.sp)
+            Text(text = "MENU", color = Color(0xFFB9E4F2), fontSize = 15.sp)
         }
     }
 }
