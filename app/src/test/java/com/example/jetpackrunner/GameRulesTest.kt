@@ -335,4 +335,59 @@ class GameRulesTest {
             assertEquals("BACK depuis $state doit finir au MENU", GameState.MENU, current)
         }
     }
+
+    // ---- Pression du doigt : poussée adaptée à l'intensité ----
+
+    @Test
+    fun usablePressureFallsBackToFullWhenTheSensorGivesNothing() {
+        assertEquals(1f, GameRules.usablePressure(0f), 0.001f)
+        assertEquals(1f, GameRules.usablePressure(Float.NaN), 0.001f)
+        assertEquals(1f, GameRules.usablePressure(0.03f), 0.001f)
+        assertEquals(0.5f, GameRules.usablePressure(0.5f), 0.001f)
+        assertEquals(1f, GameRules.usablePressure(1.7f), 0.001f)
+    }
+
+    @Test
+    fun thrustFactorIsHalfForALightPressAndFullForAStrongPress() {
+        // Un capteur absent (0) ou une valeur minuscule vaut poussée pleine : comportement inchangé.
+        assertEquals(1f, GameRules.thrustFactor(0f), 0.001f)
+        assertEquals(1f, GameRules.thrustFactor(0.03f), 0.001f)
+        // Appui réel : facteur de 0,5 à 1.
+        assertEquals(0.525f, GameRules.thrustFactor(0.05f + 0.001f), 0.01f)
+        assertEquals(0.6f, GameRules.thrustFactor(0.2f), 0.001f)
+        assertEquals(0.8f, GameRules.thrustFactor(0.6f), 0.001f)
+        assertEquals(1f, GameRules.thrustFactor(1f), 0.001f)
+        // Monotone : plus on appuie fort, plus la poussée augmente.
+        var previous = GameRules.thrustFactor(0.1f)
+        var p = 0.1f
+        while (p <= 1f) {
+            val current = GameRules.thrustFactor(p)
+            assertTrue("thrustFactor must not decrease at pressure=$p", current >= previous - 0.001f)
+            previous = current
+            p += 0.05f
+        }
+    }
+
+    @Test
+    fun lightPressRisesSlowerThanAStrongPress() {
+        // Simulation : partir de l'arrêt, maintenir 0,5 s avec une pression faible puis forte.
+        fun climb(pressure: Float): Float {
+            var y = 0f
+            var v = 0f
+            val dt = 1f / 240f
+            val factor = GameRules.thrustFactor(pressure)
+            var t = 0f
+            while (t < 0.5f) {
+                v = maxOf(-GameRules.MAX_RISE * factor, v - GameRules.THRUST * factor * dt)
+                y += v * dt
+                t += dt
+            }
+            return -y
+        }
+        val light = climb(0.15f)
+        val strong = climb(1f)
+        assertTrue("appui léger ($light) doit monter moins qu'un appui fort ($strong)", light < strong)
+        assertTrue("appui léger > 0", light > 0f)
+        assertTrue("appui fort > appui léger", strong > light * 1.2f)
+    }
 }

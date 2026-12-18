@@ -7,7 +7,9 @@ import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,8 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -118,6 +123,31 @@ fun GameScreen() {
     var hapticsOn by remember {
         mutableStateOf(runCatching { prefs.getBoolean("haptics_on", true) }.getOrDefault(true))
     }
+    var pressPressure by remember { mutableFloatStateOf(1f) }
+    var showWorkshop by remember { mutableStateOf(false) }
+    var avatar by remember { mutableStateOf<ImageBitmap?>(AvatarStore.load(context)) }
+    var equipHelmet by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("equip_helmet", true) }.getOrDefault(true))
+    }
+    var equipGoggles by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("equip_goggles", true) }.getOrDefault(true))
+    }
+    var equipScarf by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("equip_scarf", true) }.getOrDefault(true))
+    }
+    var equipJetpack by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("equip_jetpack", true) }.getOrDefault(true))
+    }
+    var equipAntenna by remember {
+        mutableStateOf(runCatching { prefs.getBoolean("equip_antenna", true) }.getOrDefault(true))
+    }
+
+    // Sélecteur d'image Android : recopie le PNG choisi dans le dossier privé de l'appli.
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && AvatarStore.save(context, uri)) {
+            avatar = AvatarStore.load(context)
+        }
+    }
 
     val obstacles = remember { mutableStateListOf<Obstacle>() }
     val coins = remember { mutableStateListOf<Coin>() }
@@ -149,6 +179,10 @@ fun GameScreen() {
         prefs.edit().putBoolean("haptics_on", hapticsOn).apply()
     }
 
+    fun saveEquip(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+
     fun spawnBurst(x: Float, y: Float, color: Color, count: Int) {
         val u = if (screenW > 0f) screenW / 360f else 2f
         for (k in 0 until count) {
@@ -171,6 +205,8 @@ fun GameScreen() {
     }
 
     fun resetGame() {
+        showWorkshop = false
+        pressPressure = 1f
         val fresh = !runCatching { prefs.getBoolean("tutorial_seen", false) }.getOrDefault(false)
         hintVisible = fresh
         if (fresh) prefs.edit().putBoolean("tutorial_seen", true).apply()
@@ -284,9 +320,12 @@ fun GameScreen() {
             val runUnits = distance / u
             val speed = GameRules.speed(runUnits, u)
             val gravity = u * GameRules.GRAVITY
-            val thrust = -u * GameRules.THRUST
+            // Pression du doigt : poussée et vitesse max de montée multipliées par le facteur
+            // (0,5 pour un appui léger, 1 pour un appui fort ; 1 si le capteur ne renseigne rien).
+            val power = if (pressed) GameRules.thrustFactor(pressPressure) else 1f
+            val thrust = -u * GameRules.THRUST * power
             val maxFall = u * GameRules.MAX_FALL
-            val maxRise = -u * GameRules.MAX_RISE
+            val maxRise = -u * GameRules.MAX_RISE * power
 
             // Physique du héros
             velocity = if (pressed) max(maxRise, velocity + thrust * dt)
@@ -365,7 +404,7 @@ fun GameScreen() {
             if (pressed) {
                 val nozzleX = px - r * 1.15f
                 val nozzleY = playerY + r * 0.55f
-                repeat(2) {
+                repeat(if (power > 0.8f) 2 else 1) {
                     particles.add(
                         Particle(
                             x = nozzleX + Random.nextFloat() * u * 4f - u * 2f,
@@ -498,11 +537,20 @@ fun GameScreen() {
                 .pointerInput(gameState) {
                     if (gameState == GameState.PLAYING) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
                             pressed = true
                             hintVisible = false
-                            waitForUpOrCancellation()
+                            // La pression du doigt (0..1) module la poussée pendant tout le maintien.
+                            pressPressure = GameRules.usablePressure(down.pressure)
+                            var pointer = down
+                            while (pointer.pressed) {
+                                val event = awaitPointerEvent()
+                                pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!pointer.pressed) break
+                                pressPressure = GameRules.usablePressure(pointer.pressure)
+                            }
                             pressed = false
+                            pressPressure = 1f
                         }
                     }
                 }
@@ -514,6 +562,7 @@ fun GameScreen() {
             val scroll = if (gameState == GameState.PLAYING || gameState == GameState.PAUSED) distance else t * 0.9f
             val sx = if (shake > 0f) sin(t * 1.9f) * shake else 0f
             val sy = if (shake > 0f) cos(t * 2.7f) * shake else 0f
+            val power = if (pressed) GameRules.thrustFactor(pressPressure) else 1f
 
             translate(sx, sy) {
                 drawSky(w, h, t, scroll, u)
@@ -523,8 +572,51 @@ fun GameScreen() {
                 for (c in coins) drawCoin(c, u, t)
                 for (o in orbs) drawShieldOrb(o, u, t)
                 drawParticles(particles)
-                drawPlayer(w * GameRules.PLAYER_X_FRACTION, playerY, u * GameRules.PLAYER_RADIUS, pressed, shieldTime, t, u)
+                val av = avatar
+                if (av != null) {
+                    drawPngHero(
+                        avatar = av,
+                        px = w * GameRules.PLAYER_X_FRACTION,
+                        py = playerY,
+                        r = u * GameRules.PLAYER_RADIUS,
+                        pressed = pressed,
+                        power = power,
+                        shieldTime = shieldTime,
+                        t = t,
+                        u = u,
+                        helmet = equipHelmet,
+                        goggles = equipGoggles,
+                        scarf = equipScarf,
+                        jetpack = equipJetpack,
+                        antenna = equipAntenna
+                    )
+                } else {
+                    drawPlayer(
+                        w * GameRules.PLAYER_X_FRACTION, playerY, u * GameRules.PLAYER_RADIUS,
+                        pressed, shieldTime, t, u, power
+                    )
+                }
                 drawFloatTexts(floatTexts, u)
+            }
+
+            // Jauge de poussée : la barre suit la pression du doigt (0,5 à 1).
+            if (pressed && gameState == GameState.PLAYING) {
+                val gaugeW = w * 0.36f
+                val gaugeH = u * 8f
+                val gx = w * 0.5f - gaugeW / 2f
+                val gy = h - u * 62f
+                drawRoundRect(
+                    color = Color(0x99000000),
+                    topLeft = Offset(gx, gy),
+                    size = Size(gaugeW, gaugeH),
+                    cornerRadius = CornerRadius(gaugeH / 2f, gaugeH / 2f)
+                )
+                drawRoundRect(
+                    color = Color(0xFF4DD0E1),
+                    topLeft = Offset(gx, gy),
+                    size = Size(gaugeW * power.coerceIn(0f, 1f), gaugeH),
+                    cornerRadius = CornerRadius(gaugeH / 2f, gaugeH / 2f)
+                )
             }
 
             if (flash > 0f) {
@@ -629,14 +721,34 @@ fun GameScreen() {
         }
 
         when (gameState) {
-            GameState.MENU -> MenuOverlay(
-                best = best,
-                soundOn = soundOn,
-                hapticsOn = hapticsOn,
-                onToggleSound = { toggleSound() },
-                onToggleHaptics = { toggleHaptics() },
-                onStart = { resetGame() }
-            )
+            GameState.MENU -> if (showWorkshop) {
+                WorkshopOverlay(
+                    avatar = avatar,
+                    equipHelmet = equipHelmet,
+                    equipGoggles = equipGoggles,
+                    equipScarf = equipScarf,
+                    equipJetpack = equipJetpack,
+                    equipAntenna = equipAntenna,
+                    onToggleHelmet = { equipHelmet = !equipHelmet; saveEquip("equip_helmet", equipHelmet) },
+                    onToggleGoggles = { equipGoggles = !equipGoggles; saveEquip("equip_goggles", equipGoggles) },
+                    onToggleScarf = { equipScarf = !equipScarf; saveEquip("equip_scarf", equipScarf) },
+                    onToggleJetpack = { equipJetpack = !equipJetpack; saveEquip("equip_jetpack", equipJetpack) },
+                    onToggleAntenna = { equipAntenna = !equipAntenna; saveEquip("equip_antenna", equipAntenna) },
+                    onPickImage = { pickImage.launch("image/*") },
+                    onRemoveImage = { AvatarStore.clear(context); avatar = null },
+                    onBack = { showWorkshop = false }
+                )
+            } else {
+                MenuOverlay(
+                    best = best,
+                    soundOn = soundOn,
+                    hapticsOn = hapticsOn,
+                    onToggleSound = { toggleSound() },
+                    onToggleHaptics = { toggleHaptics() },
+                    onWorkshop = { showWorkshop = true },
+                    onStart = { resetGame() }
+                )
+            }
             GameState.PAUSED -> PauseOverlay(
                 soundOn = soundOn,
                 hapticsOn = hapticsOn,
@@ -684,6 +796,7 @@ private fun MenuOverlay(
     hapticsOn: Boolean,
     onToggleSound: () -> Unit,
     onToggleHaptics: () -> Unit,
+    onWorkshop: () -> Unit,
     onStart: () -> Unit
 ) {
     OverlayScrim {
@@ -737,6 +850,15 @@ private fun MenuOverlay(
         }
         Spacer(Modifier.height(10.dp))
         SettingsRow(soundOn, hapticsOn, onToggleSound, onToggleHaptics)
+        Spacer(Modifier.height(2.dp))
+        TextButton(onClick = onWorkshop) {
+            Text(
+                text = "ÉQUIPEMENT & MON PNG",
+                color = Color(0xFF4DD0E1),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             text = "Attrape les orbes cyan pour un bouclier.\nLes pièces enchaînées montent ton combo.",
@@ -744,6 +866,106 @@ private fun MenuOverlay(
             fontSize = 11.sp,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun WorkshopOverlay(
+    avatar: ImageBitmap?,
+    equipHelmet: Boolean,
+    equipGoggles: Boolean,
+    equipScarf: Boolean,
+    equipJetpack: Boolean,
+    equipAntenna: Boolean,
+    onToggleHelmet: () -> Unit,
+    onToggleGoggles: () -> Unit,
+    onToggleScarf: () -> Unit,
+    onToggleJetpack: () -> Unit,
+    onToggleAntenna: () -> Unit,
+    onPickImage: () -> Unit,
+    onRemoveImage: () -> Unit,
+    onBack: () -> Unit
+) {
+    OverlayScrim {
+        Text(
+            text = "ATELIER",
+            color = Color(0xFF4DD0E1),
+            fontSize = 34.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 4.sp
+        )
+        Text(
+            text = "Ton PNG + tes équipements",
+            color = Color(0xFFB9A7FF),
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(10.dp))
+
+        // Aperçu : le PNG choisi (ou le héros dessiné) avec les équipements cochés
+        Canvas(modifier = Modifier.width(132.dp).height(132.dp)) {
+            val cw = size.width
+            val ch = size.height
+            val cx = cw / 2f
+            val cy = ch / 2f
+            val rr = cw * 0.17f
+            val pu = cw / 240f
+            drawCircle(Color(0x33000000), cw * 0.5f, Offset(cx, cy))
+            if (avatar != null) {
+                drawPngHero(
+                    avatar = avatar, px = cx, py = cy, r = rr,
+                    pressed = false, power = 1f, shieldTime = 0f, t = 0, u = pu,
+                    helmet = equipHelmet, goggles = equipGoggles, scarf = equipScarf,
+                    jetpack = equipJetpack, antenna = equipAntenna
+                )
+            } else {
+                drawPlayer(cx, cy, rr, false, 0f, 0, pu, 1f)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = onPickImage,
+                modifier = Modifier.height(48.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4))
+            ) {
+                Text(
+                    text = if (avatar == null) "CHOISIR UN PNG" else "CHANGER DE PNG",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            if (avatar != null) {
+                TextButton(onClick = onRemoveImage) {
+                    Text(text = "RETIRER", color = Color(0xFFFF8A80), fontSize = 13.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingChip(label = "CASQUE", enabled = equipHelmet, onClick = onToggleHelmet)
+            SettingChip(label = "LUNETTES", enabled = equipGoggles, onClick = onToggleGoggles)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingChip(label = "ÉCHARPE", enabled = equipScarf, onClick = onToggleScarf)
+            SettingChip(label = "RÉACTEUR", enabled = equipJetpack, onClick = onToggleJetpack)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingChip(label = "ANTENNE", enabled = equipAntenna, onClick = onToggleAntenna)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Le PNG choisi est copié dans l'application.\nLes équipements s'ajoutent autour de ton image.",
+            color = Color(0xFF9E8DE0),
+            fontSize = 10.sp,
+            textAlign = TextAlign.Center
+        )
+        TextButton(onClick = onBack) {
+            Text(text = "RETOUR", color = Color(0xFFB9A7FF), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 

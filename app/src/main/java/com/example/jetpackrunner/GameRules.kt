@@ -76,6 +76,19 @@ internal object GameRules {
     /** Étapes de combo : +1 par pièce, plafonné à [COMBO_MAX]. */
     fun nextCombo(current: Int): Int = min(COMBO_MAX, current + 1)
 
+    /**
+     * Pression utilisable du doigt (0..1). Si le capteur ne fournit rien (0 ou NaN), on renvoie 1 :
+     * l'appareil se comporte comme avant (pleine poussée).
+     */
+    fun usablePressure(pressure: Float): Float =
+        if (pressure.isNaN() || pressure <= 0.05f) 1f else pressure.coerceIn(0.05f, 1f)
+
+    /**
+     * Facteur de poussée selon la pression : 0,5 pour un appui léger, 1 pour un appui fort.
+     * Il multiplie la poussée (THRUST) et la vitesse maximale de montée (MAX_RISE).
+     */
+    fun thrustFactor(pressure: Float): Float = 0.5f + 0.5f * usablePressure(pressure)
+
     /** Borne la position verticale du héros entre le plafond et le sol (0,9 × rayon). */
     fun clampPlayerY(py: Float, r: Float, h: Float): Float =
         py.coerceIn(r * BOUND_FACTOR, h - r * BOUND_FACTOR)

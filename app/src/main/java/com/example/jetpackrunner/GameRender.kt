@@ -4,18 +4,25 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private fun hash01(a: Int, b: Int): Float {
@@ -281,7 +288,8 @@ internal fun DrawScope.drawPlayer(
     pressed: Boolean,
     shieldTime: Float,
     t: Int,
-    u: Float
+    u: Float,
+    power: Float = 1f
 ) {
     // Aura de bouclier
     if (shieldTime > 0f) {
@@ -306,25 +314,26 @@ internal fun DrawScope.drawPlayer(
         }
     }
 
-    // Flamme du réacteur
+    // Flamme du réacteur (longueur selon la pression du doigt : power)
     if (pressed) {
         val flick = 0.7f + 0.3f * sin(t * 0.9f)
+        val reach = 0.45f + 0.55f * power.coerceIn(0f, 1f)
         drawCircle(Color(0xFFFF6D00).copy(alpha = 0.16f), r * 1.5f, Offset(px - r * 1.2f, py + r * 0.5f))
         val fp = Path()
         fp.moveTo(px - r * 0.70f, py + r * 0.05f)
-        fp.lineTo(px - r * (1.7f + 0.6f * flick), py + r * 0.72f)
+        fp.lineTo(px - r * (1.05f + (0.65f + 0.6f * flick) * reach), py + r * 0.72f)
         fp.lineTo(px - r * 0.70f, py + r * 1.5f)
         fp.close()
         drawPath(fp, Color(0xFFFF6D00))
         val fp2 = Path()
         fp2.moveTo(px - r * 0.8f, py + r * 0.38f)
-        fp2.lineTo(px - r * (1.25f + 0.3f * flick), py + r * 0.72f)
+        fp2.lineTo(px - r * (0.85f + (0.4f + 0.3f * flick) * reach), py + r * 0.72f)
         fp2.lineTo(px - r * 0.8f, py + r * 1.15f)
         fp2.close()
         drawPath(fp2, Color(0xFFFFD600))
         val fp3 = Path()
         fp3.moveTo(px - r * 0.82f, py + r * 0.55f)
-        fp3.lineTo(px - r * 1.02f, py + r * 0.72f)
+        fp3.lineTo(px - r * (0.82f + 0.2f * reach), py + r * 0.72f)
         fp3.lineTo(px - r * 0.82f, py + r * 0.9f)
         fp3.close()
         drawPath(fp3, Color(0xFFFFFFFF))
@@ -417,16 +426,183 @@ internal fun DrawScope.drawParticles(particles: List<Particle>) {
 }
 
 internal fun DrawScope.drawFloatTexts(texts: List<FloatText>, u: Float) {
-    val paint = Paint().apply {
-        isAntiAlias = true
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
     val canvas = drawContext.canvas.nativeCanvas
     for (ft in texts) {
         val a = (ft.life / 0.8f).coerceIn(0f, 1f)
-        paint.textSize = u * 14f
-        paint.color = ft.color.copy(alpha = a).toArgb()
-        canvas.drawText(ft.text, ft.x, ft.y, paint)
+        FLOAT_TEXT_PAINT.textSize = u * 14f
+        FLOAT_TEXT_PAINT.color = ft.color.copy(alpha = a).toArgb()
+        canvas.drawText(ft.text, ft.x, ft.y, FLOAT_TEXT_PAINT)
+    }
+}
+
+/** Pinceau unique réutilisé (évite une allocation de Paint par image). */
+private val FLOAT_TEXT_PAINT: Paint = Paint().apply {
+    isAntiAlias = true
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+}
+
+/**
+ * Héros « mon PNG » : l'image choisie par l'utilisateur, entourée des équipements cochés
+ * dans l'atelier (casque, lunettes, écharpe, réacteur, antenne).
+ */
+internal fun DrawScope.drawPngHero(
+    avatar: ImageBitmap,
+    px: Float,
+    py: Float,
+    r: Float,
+    pressed: Boolean,
+    power: Float,
+    shieldTime: Float,
+    t: Int,
+    u: Float,
+    helmet: Boolean,
+    goggles: Boolean,
+    scarf: Boolean,
+    jetpack: Boolean,
+    antenna: Boolean
+) {
+    // Aura de bouclier
+    if (shieldTime > 0f) {
+        val pulse = 0.7f + 0.3f * sin(t * 0.3f)
+        val visible = if (shieldTime < 1.5f) sin(t * 0.9f) > 0f else true
+        if (visible) {
+            drawCircle(Color(0xFF4DD0E1).copy(alpha = 0.16f * pulse), r * 2.0f, Offset(px, py))
+            drawCircle(
+                Color(0xFF4DD0E1).copy(alpha = 0.85f),
+                r * 1.5f,
+                Offset(px, py),
+                style = Stroke(width = u * 2.2f)
+            )
+            for (k in 0 until 6) {
+                val a = t * 0.12f + k * 1.0472f
+                drawCircle(
+                    Color.White.copy(alpha = 0.8f),
+                    u * 2.0f,
+                    Offset(px + cos(a) * r * 1.5f, py + sin(a) * r * 1.5f)
+                )
+            }
+        }
+    }
+
+    // Réacteur (derrière l'image) + flamme dont la longueur suit la pression
+    if (jetpack) {
+        drawRoundRect(
+            color = Color(0xFF90A4AE),
+            topLeft = Offset(px - r * 1.32f, py - r * 0.62f),
+            size = Size(r * 0.62f, r * 1.5f),
+            cornerRadius = CornerRadius(r * 0.22f, r * 0.22f)
+        )
+        drawRoundRect(
+            color = Color(0xFF546E7A),
+            topLeft = Offset(px - r * 1.24f, py - r * 0.3f),
+            size = Size(r * 0.46f, r * 0.3f),
+            cornerRadius = CornerRadius(r * 0.08f, r * 0.08f)
+        )
+        drawRoundRect(
+            color = Color(0xFF37474F),
+            topLeft = Offset(px - r * 1.3f, py + r * 0.55f),
+            size = Size(r * 0.56f, r * 0.22f),
+            cornerRadius = CornerRadius(r * 0.08f, r * 0.08f)
+        )
+        if (pressed) {
+            val flick = 0.7f + 0.3f * sin(t * 0.9f)
+            val reach = 0.45f + 0.55f * power.coerceIn(0f, 1f)
+            drawCircle(Color(0xFFFF6D00).copy(alpha = 0.16f), r * 1.4f, Offset(px - r * 1.5f, py + r * 0.5f))
+            val fp = Path()
+            fp.moveTo(px - r * 1.0f, py + r * 0.05f)
+            fp.lineTo(px - r * (1.35f + (0.65f + 0.6f * flick) * reach), py + r * 0.72f)
+            fp.lineTo(px - r * 1.0f, py + r * 1.5f)
+            fp.close()
+            drawPath(fp, Color(0xFFFF6D00))
+            val fp2 = Path()
+            fp2.moveTo(px - r * 1.1f, py + r * 0.38f)
+            fp2.lineTo(px - r * (1.15f + (0.4f + 0.3f * flick) * reach), py + r * 0.72f)
+            fp2.lineTo(px - r * 1.1f, py + r * 1.15f)
+            fp2.close()
+            drawPath(fp2, Color(0xFFFFD600))
+        }
+    }
+
+    // L'image PNG choisie : carré de 2,7 r, coins arrondis
+    val side = r * 2.7f
+    val half = side / 2f
+    val left = px - half
+    val top = py - half
+    val corner = r * 0.55f
+    val clip = Path().apply {
+        addRoundRect(
+            RoundRect(
+                left = left, top = top, right = px + half, bottom = py + half,
+                topLeftCornerRadius = CornerRadius(corner, corner),
+                topRightCornerRadius = CornerRadius(corner, corner),
+                bottomRightCornerRadius = CornerRadius(corner, corner),
+                bottomLeftCornerRadius = CornerRadius(corner, corner)
+            )
+        )
+    }
+    clipPath(clip) {
+        drawImage(
+            image = avatar,
+            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+            dstSize = IntSize(side.roundToInt(), side.roundToInt()),
+            filterQuality = FilterQuality.Medium
+        )
+    }
+    drawRoundRect(
+        color = Color(0xFF4DD0E1).copy(alpha = 0.55f),
+        topLeft = Offset(left, top),
+        size = Size(side, side),
+        cornerRadius = CornerRadius(corner, corner),
+        style = Stroke(width = u * 1.6f)
+    )
+
+    // Équipements par-dessus
+    if (scarf) {
+        val wave = sin(t * 0.4f) * r * 0.25f
+        drawLine(
+            Color(0xFFFF4081),
+            Offset(px - r * 0.75f, py + r * 0.55f),
+            Offset(px - r * 1.8f, py + r * 0.75f + wave),
+            strokeWidth = r * 0.22f,
+            cap = StrokeCap.Round
+        )
+    }
+    if (helmet) {
+        drawArc(
+            color = Color(0xFFFFD54F),
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(px - r * 1.02f, py - r * 1.52f),
+            size = Size(r * 2.04f, r * 1.12f)
+        )
+        drawRoundRect(
+            color = Color(0xFFFFB300),
+            topLeft = Offset(px - r * 1.08f, py - r * 0.62f),
+            size = Size(r * 2.16f, r * 0.26f),
+            cornerRadius = CornerRadius(r * 0.13f, r * 0.13f)
+        )
+        drawCircle(Color.White.copy(alpha = 0.75f), r * 0.14f, Offset(px - r * 0.3f, py - r * 1.12f))
+    }
+    if (goggles) {
+        drawRoundRect(
+            color = Color(0xE60D1B3E),
+            topLeft = Offset(px - r * 0.92f, py - r * 0.22f),
+            size = Size(r * 1.84f, r * 0.62f),
+            cornerRadius = CornerRadius(r * 0.31f, r * 0.31f)
+        )
+        drawCircle(Color.White.copy(alpha = 0.9f), r * 0.14f, Offset(px - r * 0.42f, py + r * 0.08f))
+        drawCircle(Color.White.copy(alpha = 0.9f), r * 0.14f, Offset(px + r * 0.42f, py + r * 0.08f))
+    }
+    if (antenna) {
+        drawLine(
+            Color(0xFFB3E5FC),
+            Offset(px + r * 0.45f, py - r * 1.15f),
+            Offset(px + r * 0.7f, py - r * 1.75f),
+            strokeWidth = r * 0.12f,
+            cap = StrokeCap.Round
+        )
+        drawCircle(Color(0xFFFF4FD8), r * 0.16f, Offset(px + r * 0.7f, py - r * 1.75f))
     }
 }

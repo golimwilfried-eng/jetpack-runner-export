@@ -1,5 +1,41 @@
 # Journal des versions — Jetpack Runner
 
+## 1.3.0 — pression du doigt + atelier « mon PNG » — 18/12/2026
+
+### Ajouté
+
+- **Poussée sensible à la pression du doigt** (`PointerInputChange.pressure`) : la poussée et la
+  vitesse max de montée sont multipliées par un facteur de 0,5 (appui léger) à 1 (appui fort)
+  (`GameRules.usablePressure`, `GameRules.thrustFactor`). Si le capteur ne fournit rien (0 ou NaN),
+  facteur 1 : comportement inchangé.
+- **Jauge de poussée** en bas de l'écran pendant le maintien (largeur = facteur), flamme et traînée
+  proportionnelles à la pression.
+- **Atelier « ÉQUIPEMENT & MON PNG »** (menu → atelier) : aperçu, bouton CHOISIR UN PNG
+  (sélecteur de photos Android), CHANGER DE PNG, RETIRER, et cinq équipements autour de l'image :
+  casque, lunettes, écharpe, réacteur (avec flamme), antenne. Choix et image mémorisés.
+- `AvatarStore.kt` : copie du PNG choisi dans le stockage privé (`files/avatar.png`), lecture
+  (`BitmapFactory` → `ImageBitmap`), suppression.
+- `GameRender.drawPngHero(...)` : dessine le PNG (carré arrondi 2,7 r) avec les équipements cochés
+  et l'aura de bouclier ; `drawPlayer(..., power)` pour le héros dessiné.
+- 3 nouveaux tests (`usablePressure`, `thrustFactor`, appui léger < appui fort) → **24 tests**.
+
+### Modifié
+
+- `versionCode = 3`, `versionName = "1.3.0"`.
+- `drawFloatTexts` réutilise un `Paint` unique (la promesse « pas de nouvelle allocation » est tenue).
+
+### Essais sur le téléphone (18/12, ~07:10–07:25)
+
+- 1.3.0 installée par-dessus 1.2.0 (mêmes préférences : BEST 1522 conservé).
+- Atelier : CHOISIR UN PNG → sélecteur de photos → PNG de test choisi → l'aperçu l'affiche
+  (pixels verts du test) ; CASQUE : OUI → NON ; RETOUR ; JOUER → le héros est le PNG (pixels verts
+  dans la zone du héros, capture).
+- Maintien (input swipe ADB, pression 1) : jauge pleine, héros au plafond.
+- Arrêt forcé + relance : PNG toujours choisi (CHANGER DE PNG + RETIRER), CASQUE : NON conservé.
+- Nettoyage : image de test retirée (RETIRER), CASQUE remis à OUI, PNG de test supprimé de Pictures.
+- **Non vérifiable via ADB** : une pression intermédiaire (0,5) — `input swipe` envoie une pression
+  pleine ; la modulation fine reste à essayer au doigt. Les tests JVM couvrent la logique.
+
 ## 1.2.0 — itération de conception v3 — 17/12/2026
 
 ### Ajouté
